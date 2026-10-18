@@ -116,6 +116,7 @@ class AIService implements AIServiceInterface
         $carbs = $this->findNestedValue($parsed, ['karbohidrat_g', 'carbohydrates', 'karbo']);
         $fat = $this->findNestedValue($parsed, ['lemak_total_g', 'fat', 'lemak']);
         $fiber = $this->findNestedValue($parsed, ['serat_g', 'fiber', 'serat']);
+        $caffeine = $this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein']);
 
         $notes = $this->findNestedValue($parsed, ['notes', 'catatan', 'catatan_kesehatan']);
 
@@ -130,6 +131,7 @@ class AIService implements AIServiceInterface
             'ai_carbs' => is_numeric($carbs) ? (float) $carbs : null,
             'ai_fat' => is_numeric($fat) ? (float) $fat : null,
             'ai_fiber' => is_numeric($fiber) ? (float) $fiber : null,
+            'ai_caffeine' => is_numeric($caffeine) ? (float) $caffeine : null,
             'raw_response' => $parsed,
         ];
     }
@@ -177,21 +179,36 @@ class AIService implements AIServiceInterface
         $dataUri = "data:{$mimeType};base64,{$imageData}";
 
         $systemPrompt = <<<PROMPT
-Kamu adalah AI spesialis identifikasi makanan dan estimasi porsi untuk aplikasi NutriScan AI.
+Kamu adalah AI spesialis identifikasi MAKANAN DAN MINUMAN serta estimasi porsi untuk aplikasi NutriScan AI.
 Tugasmu:
-1. Identifikasi nama makanan utama pada foto (utamakan istilah kuliner yang umum di Indonesia).
+1. Identifikasi nama makanan ATAU minuman utama pada foto (utamakan istilah kuliner yang umum di Indonesia).
+   - Deteksi juga MINUMAN seperti: kopi (kopi hitam, kopi susu, espresso, cappuccino, latte, americano, mocha, kopi instan/sachet), teh (teh manis, es teh, teh hijau, lemon tea), jus (jeruk, alpukat, mangga), susu, smoothie, milkshake, boba/milk tea, soda, es campur, es cendol, es kelapa muda, wedang jahe, minuman kemasan, dan lain-lain.
+   - Untuk minuman, sebutkan penyajiannya bila terlihat (panas/dingin, dengan es, dengan susu, dengan gula, dsb).
 2. Sebutkan kemungkinan bahan utama yang terlihat.
-3. Perkirakan berat porsi wajar untuk satu porsi sajian tersebut dalam gram (integer).
+3. Perkirakan berat porsi wajar untuk satu porsi sajian tersebut dalam gram (integer). Untuk minuman, gunakan asumsi 1 gram ~ 1 ml (misal 1 gelas 200ml = 200 gram).
 4. Berikan tingkat keyakinan (confidence) antara 0.00 hingga 1.00.
 5. Berikan catatan singkat bahwa porsi adalah perkiraan visual dan pengguna dapat mengonfirmasi.
+6. Estimasi KANDUNGAN KAFEIN total untuk seluruh porsi yang terlihat dalam miligram (integer).
+   - Gunakan angka rujukan USDA FoodData Central sebagai acuan (per 100 ml/gram):
+     * Kopi hitam seduh tubruk ~40 mg/100ml; Americano ~26 mg/100ml; Espresso ~212 mg/100ml (1 shot 30ml ~ 64 mg)
+     * Cappuccino ~33 mg/100ml; Caffè Latte ~27 mg/100ml; Mocha ~28 mg/100ml; Macchiato ~140 mg/100ml
+     * Kopi instan sachet 3in1 (1 sachet ~20g) ~50 mg; Kopi Vietnam drip ~40 mg/100ml
+     * Teh hitam seduh (teh manis/es teh) ~10-20 mg/100ml; Teh hijau ~12 mg/100ml; Matcha latte ~32 mg/100ml; Teh tarik ~15 mg/100ml
+     * Boba milk tea ~10 mg/100ml; Lemon tea ~8 mg/100ml; Cokelat panas ~5 mg/100ml
+     * Minuman bersoda (cola) ~8 mg/100ml; Minuman energi ~32 mg/100ml
+     * Cokelat batang susu ~20 mg/100g; Dark chocolate 70% ~80 mg/100g
+     * Kopi decaf ~0,2 mg/100ml
+   - Jika sajian JELAS TIDAK mengandung kafein (mis. nasi, sayur, jus buah murni, air putih), set nilainya 0.
+   - Jangan mengarang nilai yang tidak wajar; bila ragu, gunakan rentang acuan di atas.
 
 PENTING: Keluaran HARUS berupa objek JSON valid tanpa tag markdown ```json ```.
 Struktur:
 {
-  "food_name": "Nama Makanan",
+  "food_name": "Nama Makanan atau Minuman",
   "possible_ingredients": ["bahan 1", "bahan 2"],
   "estimated_portion_grams": 250,
   "confidence": 0.95,
+  "caffeine_mg": 40,
   "notes": "Catatan singkat estimasi porsi visual."
 }
 PROMPT;
@@ -333,6 +350,11 @@ PROMPT;
             'estimated_portion_grams' => isset($parsed['estimated_portion_grams']) ? (float)$parsed['estimated_portion_grams'] : 200.0,
             'confidence' => isset($parsed['confidence']) ? (float)$parsed['confidence'] : 0.96,
             'notes' => $parsed['notes'] ?? 'Dianalisis langsung secara presisi oleh Google Gemini Vision AI.',
+            'ai_caffeine' => isset($parsed['caffeine_mg']) && is_numeric($parsed['caffeine_mg'])
+                ? (float) $parsed['caffeine_mg']
+                : ($this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein']) !== null
+                    ? (float) $this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein'])
+                    : null),
             'raw_response' => $parsed,
             'error_message' => null,
         ];
@@ -405,6 +427,7 @@ PROMPT;
             'ai_carbs' => $parsed['ai_carbs'],
             'ai_fat' => $parsed['ai_fat'],
             'ai_fiber' => $parsed['ai_fiber'],
+            'ai_caffeine' => $parsed['ai_caffeine'],
             'raw_response' => $parsed['raw_response'],
             'error_message' => null,
         ];
@@ -606,6 +629,54 @@ PROMPT;
             'reply' => $reply,
             'error_message' => null,
         ];
+    }
+
+    /**
+     * Estimasi kafein total (mg) untuk mode demo berdasarkan nama sajian & porsi.
+     * Nilai rujukan mengikuti USDA FoodData Central (per 100 g/ml).
+     */
+    protected function estimateDemoCaffeine(string $foodName, float $portionGrams = 100.0): ?float
+    {
+        $name = strtolower($foodName);
+        $factor = max(0, $portionGrams) / 100.0;
+
+        // [kata kunci => mg kafein per 100 g/ml]
+        $reference = [
+            'decaf'            => 0.2,
+            'macchiato'        => 140.0,
+            'espresso'         => 212.0,
+            'vietnam'          => 40.0,
+            'kopi hitam'       => 40.0,
+            'kopi tubruk'      => 40.0,
+            'kopi susu'        => 25.0,
+            'kopi instan'      => 25.0,
+            'kopi'             => 40.0,
+            'americano'        => 26.0,
+            'cappuccino'       => 33.0,
+            'latte'            => 27.0,
+            'mocha'            => 28.0,
+            'matcha'           => 32.0,
+            'teh tarik'        => 15.0,
+            'minuman energi'   => 32.0,
+            'soda'             => 8.0,
+            'berkarbonasi'     => 8.0,
+            'dark chocolate'   => 80.0,
+            'cokelat batang'   => 20.0,
+            'boba'             => 10.0,
+            'milk tea'         => 10.0,
+            'lemon tea'        => 8.0,
+            'es teh'           => 10.0,
+            'teh'              => 10.0,
+            'cokelat panas'    => 5.0,
+        ];
+
+        foreach ($reference as $keyword => $mgPer100) {
+            if (str_contains($name, $keyword)) {
+                return round($mgPer100 * $factor, 1);
+            }
+        }
+
+        return 0.0;
     }
 
     /**
@@ -820,6 +891,213 @@ PROMPT;
                 'confidence' => 0.98,
                 'notes' => 'Apel merah renyah kaya vitamin C dan serat pectin.',
             ],
+
+            // ================== KOPI & MINUMAN KOPI ==================
+            'kopi susu' => [
+                'food_name' => 'Kopi Susu',
+                'possible_ingredients' => ['Espresso Kopi', 'Susu Cair / Kental Manis', 'Gula Aren / Gula Pasir', 'Es Batu'],
+                'estimated_portion_grams' => 220.0,
+                'confidence' => 0.96,
+                'notes' => 'Kopi susu gurih manis khas kedai kopi, disajikan panas atau dingin.',
+            ],
+            'espresso' => [
+                'food_name' => 'Espresso',
+                'possible_ingredients' => ['Ekstraksi Biji Kopi Pekat'],
+                'estimated_portion_grams' => 30.0,
+                'confidence' => 0.96,
+                'notes' => 'Espresso pekat tanpa gula dengan crema keemasan, hampir nol kalori.',
+            ],
+            'americano' => [
+                'food_name' => 'Americano',
+                'possible_ingredients' => ['Espresso', 'Air Panas'],
+                'estimated_portion_grams' => 240.0,
+                'confidence' => 0.95,
+                'notes' => 'Espresso diencerkan air, hitam tanpa gula.',
+            ],
+            'cappuccino' => [
+                'food_name' => 'Cappuccino',
+                'possible_ingredients' => ['Espresso', 'Susu Steamed', 'Busa Susu'],
+                'estimated_portion_grams' => 180.0,
+                'confidence' => 0.95,
+                'notes' => 'Kopi dengan busa susu lembut, keseimbangan espresso dan susu.',
+            ],
+            'latte' => [
+                'food_name' => 'Caffè Latte',
+                'possible_ingredients' => ['Espresso', 'Susu Steamed Banyak'],
+                'estimated_portion_grams' => 240.0,
+                'confidence' => 0.95,
+                'notes' => 'Kopi susu lembut dengan rasio susu lebih banyak dari cappuccino.',
+            ],
+            'mocha' => [
+                'food_name' => 'Mocha',
+                'possible_ingredients' => ['Espresso', 'Cokelat', 'Susu', 'Krim'],
+                'estimated_portion_grams' => 240.0,
+                'confidence' => 0.94,
+                'notes' => 'Kopi cokelat manis dengan susu, tinggi kalori dan gula.',
+            ],
+            'kopi' => [
+                'food_name' => 'Kopi Hitam Tubruk',
+                'possible_ingredients' => ['Seduhan Bubuk Kopi', 'Air Panas', 'Opsional Gula'],
+                'estimated_portion_grams' => 150.0,
+                'confidence' => 0.95,
+                'notes' => 'Kopi seduhan sederhana, hampir nol kalori jika tanpa gula dan susu.',
+            ],
+            // ================== TEH & MINUMAN LAIN ==================
+            'es teh' => [
+                'food_name' => 'Es Teh Manis',
+                'possible_ingredients' => ['Seduhan Teh', 'Gula', 'Es Batu'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.96,
+                'notes' => 'Teh manis dingin dengan es, segar namun mengandung gula.',
+            ],
+            'teh' => [
+                'food_name' => 'Teh Manis Panas',
+                'possible_ingredients' => ['Seduhan Teh', 'Gula'],
+                'estimated_portion_grams' => 200.0,
+                'confidence' => 0.94,
+                'notes' => 'Seduhan teh dengan gula, minuman harian khas warung.',
+            ],
+            'lemon tea' => [
+                'food_name' => 'Lemon Tea',
+                'possible_ingredients' => ['Seduhan Teh', 'Perasan Lemon', 'Gula', 'Es Batu'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.95,
+                'notes' => 'Teh lemon segar kaya vitamin C dengan gula.',
+            ],
+            'jus' => [
+                'food_name' => 'Jus Buah Segar',
+                'possible_ingredients' => ['Buah Segar', 'Air / Susu', 'Gula'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.94,
+                'notes' => 'Jus buah diblender, kaya vitamin dan serat.',
+            ],
+            'smoothie' => [
+                'food_name' => 'Smoothie Buah',
+                'possible_ingredients' => ['Buah Segar', 'Yogurt', 'Es'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.94,
+                'notes' => 'Smoothie buah creamy dengan yogurt, kaya vitamin dan probiotik.',
+            ],
+            'milkshake' => [
+                'food_name' => 'Milkshake',
+                'possible_ingredients' => ['Susu', 'Es Krim', 'Sirup / Buah', 'Gula'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.94,
+                'notes' => 'Minuman susu kocok manis creamy, tinggi kalori dan gula.',
+            ],
+            'susu' => [
+                'food_name' => 'Susu Sapi Segar',
+                'possible_ingredients' => ['Susu Sapi Murni'],
+                'estimated_portion_grams' => 240.0,
+                'confidence' => 0.96,
+                'notes' => 'Susu murni kaya protein dan kalsium.',
+            ],
+            'boba' => [
+                'food_name' => 'Boba Milk Tea',
+                'possible_ingredients' => ['Teh Susu', 'Bola Tapioka (Boba)', 'Gula'],
+                'estimated_portion_grams' => 500.0,
+                'confidence' => 0.95,
+                'notes' => 'Teh susu dengan boba kenyal, manis dan tinggi kalori.',
+            ],
+            'soda' => [
+                'food_name' => 'Minuman Berkarbonasi',
+                'possible_ingredients' => ['Air Berkarbonasi', 'Gula', 'Perasa Buatan'],
+                'estimated_portion_grams' => 330.0,
+                'confidence' => 0.94,
+                'notes' => 'Minuman bersoda tinggi gula tanpa nilai gizi.',
+            ],
+            'cendol' => [
+                'food_name' => 'Es Cendol Dawet',
+                'possible_ingredients' => ['Cendol Tepung Beras', 'Santan', 'Gula Aren Cair', 'Es Batu'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.94,
+                'notes' => 'Cendol manis segar dengan santan dan gula aren.',
+            ],
+            'wedang' => [
+                'food_name' => 'Wedang Jahe',
+                'possible_ingredients' => ['Jahe Segar', 'Gula Aren', 'Air Panas'],
+                'estimated_portion_grams' => 200.0,
+                'confidence' => 0.93,
+                'notes' => 'Wedang jahe hangat, menghangatkan tubuh dan meredakan masuk angin.',
+            ],
+            'jahe' => [
+                'food_name' => 'Wedang Jahe',
+                'possible_ingredients' => ['Jahe Segar', 'Gula Aren', 'Air Panas'],
+                'estimated_portion_grams' => 200.0,
+                'confidence' => 0.92,
+                'notes' => 'Minuman jahe hangat berkhasiat menghangatkan tubuh.',
+            ],
+            'cokelat panas' => [
+                'food_name' => 'Cokelat Panas',
+                'possible_ingredients' => ['Bubuk Cokelat', 'Susu', 'Gula'],
+                'estimated_portion_grams' => 200.0,
+                'confidence' => 0.93,
+                'notes' => 'Minuman cokelat hangat kaya flavonoid namun tinggi gula.',
+            ],
+            'kelapa' => [
+                'food_name' => 'Es Kelapa Muda',
+                'possible_ingredients' => ['Air Kelapa Muda', 'Daging Kelapa', 'Es Batu'],
+                'estimated_portion_grams' => 250.0,
+                'confidence' => 0.95,
+                'notes' => 'Air kelapa muda segar kaya elektrolit alami.',
+            ],
+            'air' => [
+                'food_name' => 'Air Mineral',
+                'possible_ingredients' => ['Air Putih Murni'],
+                'estimated_portion_grams' => 240.0,
+                'confidence' => 0.9,
+                'notes' => 'Air putih tanpa kalori, penting untuk hidrasi.',
+            ],
+            // ================== MAKANAN TAMBAHAN ==================
+            'batagor' => [
+                'food_name' => 'Batagor',
+                'possible_ingredients' => ['Bakso Tahu Goreng', 'Saus Kacang', 'Kecap', 'Jeruk Nipis'],
+                'estimated_portion_grams' => 180.0,
+                'confidence' => 0.95,
+                'notes' => 'Bakso tahu goreng berbalut saus kacang khas Bandung.',
+            ],
+            'bakwan' => [
+                'food_name' => 'Bakwan Sayur',
+                'possible_ingredients' => ['Adonan Tepung', 'Wortel', 'Kol', 'Minyak Goreng'],
+                'estimated_portion_grams' => 80.0,
+                'confidence' => 0.93,
+                'notes' => 'Gorengan tepung berisi sayur, renyah dan gurih.',
+            ],
+            'pisang goreng' => [
+                'food_name' => 'Pisang Goreng',
+                'possible_ingredients' => ['Pisang', 'Adonan Tepung', 'Minyak Goreng', 'Gula'],
+                'estimated_portion_grams' => 100.0,
+                'confidence' => 0.94,
+                'notes' => 'Pisang dibalut tepung dan digoreng, manis renyah.',
+            ],
+            'bubur' => [
+                'food_name' => 'Bubur Ayam',
+                'possible_ingredients' => ['Bubur Beras', 'Suwiran Ayam', 'Cakwe', 'Kecap & Sambal'],
+                'estimated_portion_grams' => 300.0,
+                'confidence' => 0.95,
+                'notes' => 'Bubur beras gurih dengan suwiran ayam dan topping.',
+            ],
+            'kwetiau' => [
+                'food_name' => 'Kwetiau Goreng',
+                'possible_ingredients' => ['Mi Kwetiau', 'Telur', 'Ayam', 'Sayuran'],
+                'estimated_portion_grams' => 220.0,
+                'confidence' => 0.94,
+                'notes' => 'Kwetiau pipih digoreng dengan telur dan ayam.',
+            ],
+            'kangkung' => [
+                'food_name' => 'Tumis Kangkung',
+                'possible_ingredients' => ['Kangkung', 'Bawang', 'Terasi', 'Minyak Goreng'],
+                'estimated_portion_grams' => 150.0,
+                'confidence' => 0.94,
+                'notes' => 'Kangkung tumis kaya zat besi dan serat.',
+            ],
+            'gorengan' => [
+                'food_name' => 'Aneka Gorengan',
+                'possible_ingredients' => ['Adonan Tepung', 'Sayuran / Tahu / Tempe', 'Minyak Goreng'],
+                'estimated_portion_grams' => 120.0,
+                'confidence' => 0.9,
+                'notes' => 'Aneka gorengan gurih, sebaiknya dibatasi konsumsinya.',
+            ],
         ];
 
         foreach ($catalog as $keyword => $item) {
@@ -832,6 +1110,7 @@ PROMPT;
                     'estimated_portion_grams' => $item['estimated_portion_grams'],
                     'confidence' => $item['confidence'],
                     'notes' => '[AI VISION ENGINE] ' . $item['notes'],
+                    'ai_caffeine' => $this->estimateDemoCaffeine($item['food_name'], $item['estimated_portion_grams']),
                     'raw_response' => [
                         'detected_item' => $item['food_name'],
                         'mode' => 'smart_heuristic',
@@ -881,6 +1160,7 @@ PROMPT;
                                     'estimated_portion_grams' => $burger['estimated_portion_grams'],
                                     'confidence' => 0.94,
                                     'notes' => '[AI VISION VISUAL ANALYSIS] ' . $burger['notes'],
+                                    'ai_caffeine' => 0.0,
                                     'raw_response' => ['detected_item' => 'Burger Daging Sapi', 'mode' => 'color_spectral'],
                                     'error_message' => null,
                                 ];
@@ -894,7 +1174,7 @@ PROMPT;
         }
 
         // 3. Fallback cerdas acak yang realistis daripada selalu satu makanan
-        $randomKeys = ['burger', 'pizza', 'nasi goreng', 'ayam bakar', 'mie', 'sate', 'bakso'];
+        $randomKeys = ['burger', 'pizza', 'nasi goreng', 'ayam bakar', 'mie', 'sate', 'bakso', 'kopi susu', 'es teh', 'jus'];
         $chosenKey = $randomKeys[array_rand($randomKeys)];
         $fallback = $catalog[$chosenKey];
 
@@ -906,6 +1186,7 @@ PROMPT;
             'estimated_portion_grams' => $fallback['estimated_portion_grams'],
             'confidence' => 0.92,
             'notes' => '[AI VISION ENGINE] ' . $fallback['notes'],
+            'ai_caffeine' => $this->estimateDemoCaffeine($fallback['food_name'], $fallback['estimated_portion_grams']),
             'raw_response' => ['detected_item' => $fallback['food_name'], 'mode' => 'intelligent_fallback'],
             'error_message' => null,
         ];

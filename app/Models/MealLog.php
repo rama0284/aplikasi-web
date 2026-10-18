@@ -22,6 +22,7 @@ class MealLog extends Model
         'carbohydrates',
         'fat',
         'fiber',
+        'caffeine_mg',
         'consumed_at',
     ];
 
@@ -34,8 +35,48 @@ class MealLog extends Model
             'carbohydrates' => 'float',
             'fat' => 'float',
             'fiber' => 'float',
+            'caffeine_mg' => 'float',
             'consumed_at' => 'datetime',
         ];
+    }
+
+    /**
+     * Label & warna indikator kafein per item log.
+     */
+    public function getCaffeineBadgeAttribute(): array
+    {
+        $mg = (float) ($this->caffeine_mg ?? 0);
+
+        return match (true) {
+            $mg <= 0.0 => [
+                'bg' => 'bg-stone-100 text-stone-600 border-stone-200',
+                'icon' => 'circle-slash-2',
+                'label' => 'Bebas Kafein',
+                'level' => 'none',
+                'amount' => 0.0,
+            ],
+            $mg <= 50.0 => [
+                'bg' => 'bg-emerald-100 text-emerald-800 border-emerald-300',
+                'icon' => 'coffee',
+                'label' => 'Kafein Rendah',
+                'level' => 'low',
+                'amount' => round($mg, 1),
+            ],
+            $mg <= 150.0 => [
+                'bg' => 'bg-amber-100 text-amber-800 border-amber-300',
+                'icon' => 'coffee',
+                'label' => 'Kafein Sedang',
+                'level' => 'medium',
+                'amount' => round($mg, 1),
+            ],
+            default => [
+                'bg' => 'bg-rose-100 text-rose-800 border-rose-300',
+                'icon' => 'alert-triangle',
+                'label' => 'Kafein Tinggi',
+                'level' => 'high',
+                'amount' => round($mg, 1),
+            ],
+        };
     }
 
     public function user(): BelongsTo
@@ -74,11 +115,26 @@ class MealLog extends Model
 
         foreach (Food::IMAGE_MAP as $keyword => $file) {
             if (str_contains($name, $keyword)) {
-                return asset('images/foods/' . $file);
+                if (file_exists(public_path('images/foods/' . $file))) {
+                    return asset('images/foods/' . $file);
+                }
             }
         }
 
-        return asset('images/foods/salad.jpg');
+        // Placeholder netral (tanpa foto yang salah) untuk makanan kustom.
+        $svg = <<<SVG
+        <svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400" role="img" aria-label="Ilustrasi makanan">
+          <rect width="400" height="400" fill="#f4f2ea"/>
+          <circle cx="200" cy="192" r="86" fill="none" stroke="#047857" stroke-width="7" stroke-opacity="0.5"/>
+          <circle cx="200" cy="192" r="58" fill="none" stroke="#047857" stroke-width="4" stroke-opacity="0.28"/>
+          <path d="M150 108 v64 a16 16 0 0 0 32 0 v-64" fill="none" stroke="#047857" stroke-width="7" stroke-linecap="round" stroke-opacity="0.5"/>
+          <path d="M166 108 v96" fill="none" stroke="#047857" stroke-width="7" stroke-linecap="round" stroke-opacity="0.5"/>
+          <path d="M252 108 v168" fill="none" stroke="#047857" stroke-width="7" stroke-linecap="round" stroke-opacity="0.5"/>
+          <path d="M252 108 q30 6 30 42 q0 26 -30 32" fill="none" stroke="#047857" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.5"/>
+        </svg>
+        SVG;
+
+        return 'data:image/svg+xml;base64,' . base64_encode($svg);
     }
 
     /**

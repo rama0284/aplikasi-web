@@ -145,9 +145,20 @@ class ScannerController extends Controller
         // Porsi default dalam gram
         $portionGrams = $scan->estimated_portion_grams ?: 200;
 
+        // Estimasi kafein dari AI (bila tersedia) sebagai cadangan
+        $aiCaffeine = is_numeric($scan->ai_response['ai_caffeine'] ?? null)
+            ? (float) $scan->ai_response['ai_caffeine']
+            : null;
+
         // Hitung nutrisi awal
         if ($selectedFood) {
             $nutrition = $selectedFood->calculateForPortion($portionGrams);
+
+            // Bila basis data tidak punya data kafein (>0) namun AI mendeteksi kafein,
+            // gunakan estimasi AI agar tidak kehilangan informasi.
+            if (($nutrition['caffeine'] ?? 0) <= 0 && $aiCaffeine !== null && $aiCaffeine > 0) {
+                $nutrition['caffeine'] = round($aiCaffeine, 1);
+            }
         } else {
             // Estimasi generik jika belum ada di database
             $nutrition = [
@@ -157,6 +168,7 @@ class ScannerController extends Controller
                 'carbohydrates' => round($portionGrams * 0.20, 1),
                 'fat' => round($portionGrams * 0.05, 1),
                 'fiber' => null,
+                'caffeine' => $aiCaffeine ?? 0.0,
             ];
         }
 
@@ -190,6 +202,10 @@ class ScannerController extends Controller
             $food = Food::find($validated['food_id']);
         }
 
+        $aiCaffeine = is_numeric($scan->ai_response['ai_caffeine'] ?? null)
+            ? (float) $scan->ai_response['ai_caffeine']
+            : null;
+
         if ($food) {
             $calc = $food->calculateForPortion($portion);
             $calories = $calc['calories'];
@@ -197,6 +213,11 @@ class ScannerController extends Controller
             $carbs = $calc['carbohydrates'];
             $fat = $calc['fat'];
             $fiber = $calc['fiber'];
+            $caffeine = (float) ($calc['caffeine'] ?? 0);
+            // Pakai estimasi AI bila basis data tidak memuat kafein
+            if ($caffeine <= 0 && $aiCaffeine !== null && $aiCaffeine > 0) {
+                $caffeine = round($aiCaffeine, 1);
+            }
             $customName = null;
         } else {
             // Makanan kustom / estimasi belum terdaftar
@@ -206,6 +227,7 @@ class ScannerController extends Controller
             $carbs = round(($request->input('custom_carbs', 20)) * $factor, 1);
             $fat = round(($request->input('custom_fat', 5)) * $factor, 1);
             $fiber = $request->filled('custom_fiber') ? round($request->input('custom_fiber') * $factor, 1) : null;
+            $caffeine = $aiCaffeine !== null ? round($aiCaffeine, 1) : 0.0;
             $customName = $validated['custom_food_name'] ?: $scan->identified_food_name;
         }
 
@@ -221,6 +243,7 @@ class ScannerController extends Controller
             'carbohydrates' => $carbs,
             'fat' => $fat,
             'fiber' => $fiber,
+            'caffeine_mg' => $caffeine,
             'consumed_at' => Carbon::now(),
         ]);
 
