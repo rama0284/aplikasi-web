@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use App\Models\Food;
 use App\Models\FoodScan;
 use App\Models\User;
+use App\Services\AIService;
 use App\Services\AIServiceInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
@@ -46,7 +48,7 @@ class NutriScanScannerTest extends TestCase
 
     public function test_scanner_processes_image_and_matches_database_food(): void
     {
-        Storage::fake('public');
+        Storage::fake('local');
         $user = User::factory()->create();
 
         // Buat makanan di database
@@ -91,6 +93,180 @@ class NutriScanScannerTest extends TestCase
         $response->assertRedirect("/scan/{$scan->id}");
     }
 
+    public function test_ai_rejects_incomplete_nutrition_calculation(): void
+    {
+        config()->set('services.nutriscan_ai.provider', '9router');
+        config()->set('services.nutriscan_ai.base_url', 'https://ai.test/v1');
+        config()->set('services.nutriscan_ai.api_key', 'test-key');
+        config()->set('services.nutriscan_ai.model', 'vision-test');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://ai.test/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => json_encode([
+                    'food_name' => 'Air Isotonik',
+                    'estimated_portion_grams' => 500,
+                    'confidence' => 0.9,
+                    'calories' => 100,
+                    'carbohydrates' => 25,
+                ])]]],
+            ]),
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'scan');
+        file_put_contents($path, 'image');
+
+        $result = (new AIService)->identifyFood($path, 'image/jpeg');
+
+        unlink($path);
+        $this->assertFalse($result['success']);
+        $this->assertStringContainsString('tidak valid', $result['error_message']);
+    }
+
+    public function test_ai_accepts_complete_consistent_nutrition_calculation(): void
+    {
+        config()->set('services.nutriscan_ai.provider', '9router');
+        config()->set('services.nutriscan_ai.base_url', 'https://ai.test/v1');
+        config()->set('services.nutriscan_ai.api_key', 'test-key');
+        config()->set('services.nutriscan_ai.model', 'vision-test');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://ai.test/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => json_encode([
+                    'food_name' => 'Air Isotonik',
+                    'estimated_portion_grams' => 500,
+                    'confidence' => 0.9,
+                    'calories' => 100,
+                    'protein_g' => 0,
+                    'carbohydrates' => 25,
+                    'fat' => 0,
+                    'fiber' => 0,
+                    'caffeine_mg' => 0,
+                    'nutrition_basis' => 'Label menyatakan 20 kkal dan 5 g karbohidrat per 100 ml.',
+                    'nutrition_confidence' => 0.95,
+                ])]]],
+            ]),
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'scan');
+        file_put_contents($path, 'image');
+
+        $result = (new AIService)->identifyFood($path, 'image/jpeg');
+
+        unlink($path);
+        $this->assertTrue($result['success']);
+        $this->assertSame(0.0, $result['ai_protein']);
+        $this->assertSame(25.0, $result['ai_carbs']);
+        $this->assertSame(0.95, $result['nutrition_confidence']);
+    }
+
+    public function test_failed_ai_analysis_does_not_persist_scan_and_deletes_upload(): void
+    {
+        Storage::fake('local');
+        $filesBefore = Storage::disk('local')->allFiles('food_scans');
+        $user = User::factory()->create();
+
+        $mockAi = $this->mock(AIServiceInterface::class);
+        $mockAi->shouldReceive('identifyFood')->once()->andReturn([
+            'success' => false,
+            'food_name' => null,
+            'error_message' => 'AI gagal menganalisis gambar.',
+        ]);
+
+        $response = $this->actingAs($user)->from('/scanner')->post('/scanner', [
+            'image' => UploadedFile::fake()->create('unknown.jpg', 500, 'image/jpeg'),
+        ]);
+
+        $response->assertRedirect('/scanner');
+        $response->assertSessionHas('error', 'AI gagal menganalisis gambar.');
+        $this->assertDatabaseCount('food_scans', 0);
+        $this->assertSame($filesBefore, Storage::disk('local')->allFiles('food_scans'));
+    }
+
+    public function test_single_shared_token_does_not_match_unrelated_database_food(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+        Food::create([
+            'name' => 'Nasi Ayam Bakar',
+            'category' => 'Lauk Pauk',
+            'calories_per_100g' => 195.0,
+            'protein_per_100g' => 20.0,
+            'carbohydrates_per_100g' => 15.0,
+            'fat_per_100g' => 6.0,
+        ]);
+
+        $mockAi = $this->mock(AIServiceInterface::class);
+        $mockAi->shouldReceive('identifyFood')->once()->andReturn([
+            'success' => true,
+            'is_demo' => false,
+            'food_name' => 'Sup Ayam Jagung',
+            'possible_ingredients' => ['Ayam', 'Jagung'],
+            'estimated_portion_grams' => 250.0,
+            'confidence' => 0.72,
+            'notes' => null,
+            'raw_response' => [],
+            'error_message' => null,
+        ]);
+
+        $this->actingAs($user)->post('/scanner', [
+            'image' => UploadedFile::fake()->create('food.jpg', 500, 'image/jpeg'),
+        ]);
+
+        $this->assertDatabaseHas('food_scans', [
+            'user_id' => $user->id,
+            'identified_food_name' => 'Sup Ayam Jagung',
+            'food_id' => null,
+        ]);
+    }
+
+    public function test_unmatched_isotonic_drink_does_not_receive_generic_food_macros(): void
+    {
+        $user = User::factory()->create();
+        $scan = FoodScan::create([
+            'user_id' => $user->id,
+            'image_path' => 'food_scans/isotonic.jpg',
+            'identified_food_name' => 'Air Isotonik',
+            'estimated_portion_grams' => 500,
+            'confidence' => 0.9,
+            'ai_response' => [
+                'ai_calories' => 100,
+                'ai_protein' => 0,
+                'ai_carbs' => 25,
+                'ai_fat' => 0,
+                'ai_fiber' => 0,
+                'ai_caffeine' => 0,
+            ],
+            'status' => 'completed',
+        ]);
+
+        $response = $this->actingAs($user)->get("/scan/{$scan->id}");
+
+        $response->assertOk();
+        $response->assertViewHas('nutrition', fn (array $nutrition): bool => $nutrition['protein'] === 0.0
+            && $nutrition['carbohydrates'] === 25.0
+            && $nutrition['fat'] === 0.0);
+    }
+
+    public function test_unmatched_scan_without_ai_macros_uses_zero_instead_of_invented_values(): void
+    {
+        $user = User::factory()->create();
+        $scan = FoodScan::create([
+            'user_id' => $user->id,
+            'image_path' => 'food_scans/unknown.jpg',
+            'identified_food_name' => 'Minuman Tidak Dikenal',
+            'estimated_portion_grams' => 500,
+            'confidence' => 0.5,
+            'ai_response' => [],
+            'status' => 'completed',
+        ]);
+
+        $response = $this->actingAs($user)->get("/scan/{$scan->id}");
+
+        $response->assertOk();
+        $response->assertViewHas('nutrition', fn (array $nutrition): bool => $nutrition['calories'] === 0.0
+            && $nutrition['protein'] === 0.0
+            && $nutrition['carbohydrates'] === 0.0
+            && $nutrition['fat'] === 0.0);
+    }
+
     public function test_user_cannot_access_another_users_scan_result(): void
     {
         $user1 = User::factory()->create();
@@ -106,6 +282,29 @@ class NutriScanScannerTest extends TestCase
         // User2 mencoba membuka scan milik User1
         $response = $this->actingAs($user2)->get("/scan/{$scan->id}");
         $response->assertStatus(404);
+
+        $imageResponse = $this->actingAs($user2)->get("/scan/{$scan->id}/image");
+        $imageResponse->assertStatus(404);
+    }
+
+    public function test_user_can_access_their_own_private_scan_image(): void
+    {
+        Storage::fake('local');
+        $user = User::factory()->create();
+        Storage::disk('local')->put('food_scans/sample.jpg', 'image-content');
+
+        $scan = FoodScan::create([
+            'user_id' => $user->id,
+            'image_path' => 'food_scans/sample.jpg',
+            'identified_food_name' => 'Nasi Goreng',
+            'status' => 'completed',
+        ]);
+
+        $response = $this->actingAs($user)->get("/scan/{$scan->id}/image");
+
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertSame('image-content', $response->getContent());
     }
 
     public function test_nutrition_calculation_formula(): void

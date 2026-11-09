@@ -30,7 +30,7 @@ class AssistantController extends Controller
     public function chat(Request $request): JsonResponse
     {
         $request->validate([
-            'messages' => ['required', 'array', 'min:1'],
+            'messages' => ['required', 'array', 'min:1', 'max:20'],
             'messages.*.role' => ['required', 'in:user,assistant'],
             'messages.*.content' => ['required', 'string', 'max:2000'],
         ], [

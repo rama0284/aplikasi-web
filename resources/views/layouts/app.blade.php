@@ -79,13 +79,10 @@
 
     <style>
         body {
-            background-color: #F5F1E8;
+            background-color: #f7f6f1;
             color: #111813;
             font-family: 'Plus Jakarta Sans', 'Outfit', sans-serif;
-            background-image: 
-                radial-gradient(at 0% 0%, rgba(34, 197, 94, 0.05) 0px, transparent 45%),
-                radial-gradient(at 100% 100%, rgba(197, 160, 89, 0.04) 0px, transparent 45%),
-                radial-gradient(at 50% 50%, rgba(20, 184, 166, 0.02) 0px, transparent 50%);
+            background-image: radial-gradient(at 0% 0%, rgba(34, 197, 94, 0.035) 0px, transparent 42%);
             background-attachment: fixed;
         }
         .custom-scrollbar::-webkit-scrollbar {
@@ -104,17 +101,15 @@
         }
         /* Aesthetic Luxury Glass Card System */
         .aesthetic-card {
-            background: rgba(255, 255, 255, 0.90);
-            backdrop-filter: blur(20px);
-            -webkit-backdrop-filter: blur(20px);
-            border: 1px solid rgba(221, 213, 193, 0.85);
-            box-shadow: 0 4px 24px -2px rgba(17, 24, 19, 0.03), 0 1px 2px rgba(17, 24, 19, 0.02);
-            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            background: rgba(255, 255, 255, 0.94);
+            border: 1px solid rgba(221, 213, 193, 0.78);
+            box-shadow: 0 8px 28px -18px rgba(17, 24, 19, 0.24);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
         }
         .aesthetic-card:hover {
-            border-color: rgba(34, 197, 94, 0.45);
-            box-shadow: 0 18px 40px -10px rgba(7, 39, 22, 0.10);
-            transform: translateY(-2px);
+            border-color: rgba(34, 197, 94, 0.38);
+            box-shadow: 0 16px 34px -18px rgba(7, 39, 22, 0.22);
+            transform: translateY(-1px);
         }
         .aesthetic-dark {
             background: linear-gradient(135deg, #072716 0%, #0a341e 50%, #064e3b 100%);
@@ -199,9 +194,8 @@
         <!-- Navigation Links -->
         <div class="flex-1 px-4 py-6 space-y-1.5 overflow-y-auto custom-scrollbar">
             
-            <div class="text-[10px] font-extrabold uppercase tracking-widest text-charcoal-light px-3 mb-2 flex items-center justify-between">
-                <span>Menu Utama</span>
-                <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+            <div class="text-[10px] font-extrabold uppercase tracking-widest text-charcoal-light px-3 mb-2">
+                <span>Ruang Anda</span>
             </div>
 
             <!-- Dashboard -->
@@ -230,12 +224,16 @@
                 <span>Jurnal Makan Harian</span>
             </a>
 
-            <div class="text-[10px] font-extrabold uppercase tracking-widest text-charcoal-light px-3 mt-7 mb-2 flex items-center justify-between">
-                <span>Analisis & AI</span>
-                <span class="w-1.5 h-1.5 rounded-full bg-teal-500"></span>
+            <div class="text-[10px] font-extrabold uppercase tracking-widest text-charcoal-light px-3 mt-7 mb-2">
+                <span>Insight</span>
             </div>
 
             <!-- Nutrition History & Trends -->
+            <a href="{{ route('diet.index') }}" class="flex items-center gap-3 px-3.5 py-3 rounded-2xl font-bold text-sm transition-all duration-200 {{ request()->routeIs('diet.*') ? 'bg-gradient-to-r from-forest-900 to-emerald-900 text-white shadow-lg shadow-forest-950/20 border border-emerald-700/50' : 'text-charcoal-muted hover:bg-cream-300/70 hover:text-forest-950' }}">
+                <i data-lucide="clipboard-heart" class="w-4 h-4 {{ request()->routeIs('diet.*') ? 'text-emerald-300' : 'text-charcoal-light' }}"></i>
+                <span>Program Diet</span>
+            </a>
+
             <a href="{{ route('history.index') }}" class="flex items-center gap-3 px-3.5 py-3 rounded-2xl font-bold text-sm transition-all duration-200 {{ request()->routeIs('history.*') ? 'bg-gradient-to-r from-forest-900 to-emerald-900 text-white shadow-lg shadow-forest-950/20 border border-emerald-700/50' : 'text-charcoal-muted hover:bg-cream-300/70 hover:text-forest-950' }}">
                 <i data-lucide="trending-up" class="w-4 h-4 {{ request()->routeIs('history.*') ? 'text-emerald-300' : 'text-charcoal-light' }}"></i>
                 <span>Riwayat & Tren Gizi</span>
@@ -276,8 +274,26 @@
         </div>
     </aside>
 
+    <!-- Mobile Primary Navigation -->
+    <nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-xl border-t border-cream-300/80 px-3 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-[0_-8px_24px_-18px_rgba(3,23,12,0.35)]">
+        <div class="grid grid-cols-4 gap-1 max-w-md mx-auto">
+            <a href="{{ route('dashboard') }}" class="flex flex-col items-center gap-1 py-1.5 rounded-xl text-[10px] font-bold {{ request()->routeIs('dashboard') ? 'text-emerald-800' : 'text-charcoal-light' }}">
+                <i data-lucide="home" class="w-5 h-5"></i><span>Beranda</span>
+            </a>
+            <a href="{{ route('scanner.index') }}" class="flex flex-col items-center gap-1 py-1.5 rounded-xl text-[10px] font-bold {{ request()->routeIs('scanner.*') ? 'text-emerald-800' : 'text-charcoal-light' }}">
+                <i data-lucide="scan" class="w-5 h-5"></i><span>Scan</span>
+            </a>
+            <a href="{{ route('diary.index') }}" class="flex flex-col items-center gap-1 py-1.5 rounded-xl text-[10px] font-bold {{ request()->routeIs('diary.*') ? 'text-emerald-800' : 'text-charcoal-light' }}">
+                <i data-lucide="book-open" class="w-5 h-5"></i><span>Jurnal</span>
+            </a>
+            <a href="{{ route('profile.index') }}" class="flex flex-col items-center gap-1 py-1.5 rounded-xl text-[10px] font-bold {{ request()->routeIs('profile.*') ? 'text-emerald-800' : 'text-charcoal-light' }}">
+                <i data-lucide="user-round" class="w-5 h-5"></i><span>Profil</span>
+            </a>
+        </div>
+    </nav>
+
     <!-- Main Content Area -->
-    <div class="flex-1 flex flex-col min-w-0 min-h-screen overflow-y-auto custom-scrollbar">
+    <div class="flex-1 flex flex-col min-w-0 min-h-screen overflow-y-auto custom-scrollbar pb-20 md:pb-0">
 
         <!-- Top Header Bar -->
         <header class="h-20 bg-cream-100/85 backdrop-blur-2xl border-b border-cream-400/50 flex items-center justify-between px-4 sm:px-8 sticky top-0 z-30 transition-all">
@@ -310,32 +326,14 @@
                 </button>
             </div>
 
-            <!-- Quick Action Buttons -->
-            <div class="flex items-center gap-2 sm:gap-2.5">
-                <!-- Sound Effects Toggle Button -->
-                <button type="button" onclick="toggleSoundEffects()" id="soundToggleBtn"
-                    class="p-2.5 rounded-xl bg-white/80 text-charcoal-muted hover:text-emerald-800 hover:bg-white border border-cream-400/80 shadow-xs transition"
-                    title="Efek Suara Antarmuka (Aktif/Nonaktif)">
-                    <i data-lucide="volume-2" class="w-4 h-4 text-emerald-700" id="soundIcon"></i>
-                </button>
-
-                <!-- Mobile Search Button -->
-                <button type="button" onclick="openSpotlightModal()" class="md:hidden p-2.5 rounded-xl bg-white text-emerald-800 hover:bg-emerald-50 border border-cream-400/80 shadow-xs transition">
+            <div class="flex items-center gap-2 sm:gap-3">
+                <button type="button" onclick="openSpotlightModal()" class="hidden sm:inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-white/80 text-charcoal-muted hover:text-forest-950 border border-cream-400/80 shadow-xs transition" title="Cari makanan">
                     <i data-lucide="search" class="w-4 h-4"></i>
+                    <span class="hidden lg:inline text-xs font-bold">Cari</span>
                 </button>
-
-                <a href="{{ route('foods.create') }}" class="hidden lg:inline-flex items-center gap-2 text-xs font-bold bg-white/80 text-forest-950 px-3.5 py-2.5 rounded-xl hover:bg-white border border-cream-400/80 shadow-xs transition">
-                    <i data-lucide="plus-circle" class="w-4 h-4 text-emerald-700"></i>
-                    <span>Tambah Makanan</span>
-                </a>
-
-                <a href="{{ route('scanner.index') }}" class="inline-flex items-center gap-2 text-xs font-extrabold bg-gradient-to-r from-forest-900 to-emerald-900 text-white px-3.5 sm:px-4 py-2.5 rounded-xl hover:shadow-lg hover:shadow-forest-950/20 hover:scale-[1.02] border border-emerald-700/50 transition">
-                    <i data-lucide="scan" class="w-4 h-4 text-emerald-300 animate-pulse"></i>
-                    <span>Scan AI</span>
-                </a>
-
-                <a href="{{ route('assistant.index') }}" class="p-2.5 rounded-xl bg-white/80 text-emerald-800 hover:bg-white border border-cream-400/80 shadow-xs transition" title="Tanya Asisten Gizi AI">
-                    <i data-lucide="sparkles" class="w-4 h-4 text-amber-500"></i>
+                <a href="{{ route('scanner.index') }}" class="inline-flex items-center gap-2 text-xs font-extrabold bg-forest-900 text-white px-3.5 sm:px-4 py-2.5 rounded-xl hover:bg-emerald-900 border border-emerald-700/50 transition">
+                    <i data-lucide="scan" class="w-4 h-4 text-emerald-300"></i>
+                    <span>Scan makanan</span>
                 </a>
             </div>
         </header>

@@ -14,7 +14,7 @@ class NutriScanAuthTest extends TestCase
     {
         $response = $this->get('/');
         $response->assertStatus(200);
-        $response->assertSee('Understand Your Food, Transform Your Habits');
+        $response->assertSee('Harmoni Nutrisi Alami,');
     }
 
     public function test_user_can_register_and_receives_default_goals(): void

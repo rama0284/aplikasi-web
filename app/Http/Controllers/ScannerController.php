@@ -9,6 +9,7 @@ use App\Services\AIServiceInterface;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
@@ -54,56 +55,39 @@ class ScannerController extends Controller
         ]);
 
         $file = $request->file('image');
-        $storedPath = $file->store('food_scans', 'public');
-        $absolutePath = Storage::disk('public')->path($storedPath);
+        $storedPath = $file->store('food_scans', 'local');
+        $absolutePath = Storage::disk('local')->path($storedPath);
 
-        // Panggil AI Vision Service dengan menyertakan nama file asli
         $aiResult = $this->aiService->identifyFood($absolutePath, $file->getMimeType(), $file->getClientOriginalName());
 
-        if (!$aiResult['success'] && empty($aiResult['food_name'])) {
-            return back()->with('error', $aiResult['error_message'] ?: 'AI tidak dapat mengidentifikasi makanan pada foto.');
+        if (! ($aiResult['success'] ?? false) || empty($aiResult['food_name'])) {
+            Storage::disk('local')->delete($storedPath);
+
+            return back()->with('error', $aiResult['error_message'] ?? 'AI tidak dapat mengidentifikasi makanan pada foto.');
         }
 
-        $identifiedName = $aiResult['food_name'] ?: 'Makanan Terdeteksi';
+        $identifiedName = $aiResult['food_name'];
 
         // 1. Pencocokan tepat (Exact match)
         $matchedFood = Food::whereRaw('LOWER(name) = ?', [strtolower($identifiedName)])->first();
 
         // 2. Pencocokan parsial dua arah
-        if (!$matchedFood) {
-            $matchedFood = Food::where('name', 'LIKE', '%' . $identifiedName . '%')
+        if (! $matchedFood) {
+            $matchedFood = Food::where('name', 'LIKE', '%'.$identifiedName.'%')
                 ->orWhereRaw('? LIKE CONCAT("%", name, "%")', [$identifiedName])
                 ->first();
         }
 
-        // 3. Pencocokan token kesamaan kata kunci (Token overlap)
-        if (!$matchedFood) {
-            $targetTokens = array_filter(explode(' ', strtolower(preg_replace('/[^a-z0-9 ]/i', '', $identifiedName))));
-            $allFoods = Food::all();
-            $bestScore = 0;
-            $bestCandidate = null;
-
-            foreach ($allFoods as $candidate) {
-                $foodTokens = array_filter(explode(' ', strtolower(preg_replace('/[^a-z0-9 ]/i', '', $candidate->name))));
-                $overlap = count(array_intersect($targetTokens, $foodTokens));
-                if ($overlap > $bestScore) {
-                    $bestScore = $overlap;
-                    $bestCandidate = $candidate;
-                }
-            }
-
-            if ($bestScore > 0) {
-                $matchedFood = $bestCandidate;
-            }
-        }
+        // Token matching sengaja tidak digunakan sebagai pencocokan final karena kata umum
+        // dapat menghubungkan hasil AI ke makanan yang keliru.
 
         $scan = FoodScan::create([
             'user_id' => Auth::id(),
             'image_path' => $storedPath,
             'identified_food_name' => $identifiedName,
             'food_id' => $matchedFood?->id,
-            'estimated_portion_grams' => $aiResult['estimated_portion_grams'] ?? 200,
-            'confidence' => $aiResult['confidence'] ?? 0.85,
+            'estimated_portion_grams' => $aiResult['estimated_portion_grams'],
+            'confidence' => $aiResult['confidence'],
             'ai_response' => $aiResult,
             'status' => $aiResult['success'] ? 'completed' : 'failed',
         ]);
@@ -113,6 +97,19 @@ class ScannerController extends Controller
             : 'Foto makanan berhasil dianalisis oleh AI!';
 
         return redirect()->route('scanner.result', $scan->id)->with('success', $statusMsg);
+    }
+
+    public function image(int $id): Response
+    {
+        $scan = FoodScan::where('id', $id)
+            ->where('user_id', Auth::id())
+            ->firstOrFail();
+
+        abort_unless(Storage::disk('local')->exists($scan->image_path), 404);
+
+        return response(Storage::disk('local')->get($scan->image_path))
+            ->header('Content-Type', Storage::disk('local')->mimeType($scan->image_path))
+            ->header('Cache-Control', 'private, max-age=300');
     }
 
     /**
@@ -129,10 +126,10 @@ class ScannerController extends Controller
         $selectedFood = $scan->food;
 
         // Jika belum terhubung ke makanan di database, cari padanan terbaik
-        if (!$selectedFood) {
+        if (! $selectedFood) {
             $matched = Food::whereRaw('LOWER(name) = ?', [strtolower($scan->identified_food_name)])->first();
-            if (!$matched) {
-                $matched = Food::where('name', 'LIKE', '%' . $scan->identified_food_name . '%')
+            if (! $matched) {
+                $matched = Food::where('name', 'LIKE', '%'.$scan->identified_food_name.'%')
                     ->orWhereRaw('? LIKE CONCAT("%", name, "%")', [$scan->identified_food_name])
                     ->first();
             }
@@ -160,16 +157,7 @@ class ScannerController extends Controller
                 $nutrition['caffeine'] = round($aiCaffeine, 1);
             }
         } else {
-            // Estimasi generik jika belum ada di database
-            $nutrition = [
-                'portion_grams' => $portionGrams,
-                'calories' => round($portionGrams * 1.5, 1),
-                'protein' => round($portionGrams * 0.08, 1),
-                'carbohydrates' => round($portionGrams * 0.20, 1),
-                'fat' => round($portionGrams * 0.05, 1),
-                'fiber' => null,
-                'caffeine' => $aiCaffeine ?? 0.0,
-            ];
+            $nutrition = $this->aiNutritionForPortion($scan, $portionGrams);
         }
 
         return view('scanner.result', compact('scan', 'selectedFood', 'allFoods', 'portionGrams', 'nutrition'));
@@ -189,6 +177,11 @@ class ScannerController extends Controller
             'portion_grams' => ['required', 'numeric', 'min:10', 'max:2000'],
             'food_id' => ['nullable', 'exists:foods,id'],
             'custom_food_name' => ['nullable', 'string', 'max:255'],
+            'custom_calories' => ['nullable', 'numeric', 'min:0', 'max:2000'],
+            'custom_protein' => ['nullable', 'numeric', 'min:0', 'max:200'],
+            'custom_carbs' => ['nullable', 'numeric', 'min:0', 'max:300'],
+            'custom_fat' => ['nullable', 'numeric', 'min:0', 'max:200'],
+            'custom_fiber' => ['nullable', 'numeric', 'min:0', 'max:100'],
         ], [
             'meal_type.required' => 'Silakan pilih waktu makan.',
             'portion_grams.required' => 'Porsi makanan harus diisi.',
@@ -198,8 +191,8 @@ class ScannerController extends Controller
         $portion = (float) $validated['portion_grams'];
         $food = null;
 
-        if (!empty($validated['food_id'])) {
-            $food = Food::find($validated['food_id']);
+        if (! empty($validated['food_id'])) {
+            $food = Food::findOrFail($validated['food_id']);
         }
 
         $aiCaffeine = is_numeric($scan->ai_response['ai_caffeine'] ?? null)
@@ -220,14 +213,13 @@ class ScannerController extends Controller
             }
             $customName = null;
         } else {
-            // Makanan kustom / estimasi belum terdaftar
-            $factor = $portion / 100.0;
-            $calories = round(($request->input('custom_calories', 150)) * $factor, 1);
-            $protein = round(($request->input('custom_protein', 8)) * $factor, 1);
-            $carbs = round(($request->input('custom_carbs', 20)) * $factor, 1);
-            $fat = round(($request->input('custom_fat', 5)) * $factor, 1);
-            $fiber = $request->filled('custom_fiber') ? round($request->input('custom_fiber') * $factor, 1) : null;
-            $caffeine = $aiCaffeine !== null ? round($aiCaffeine, 1) : 0.0;
+            $nutrition = $this->aiNutritionForPortion($scan, $portion);
+            $calories = $request->filled('custom_calories') ? (float) $validated['custom_calories'] : $nutrition['calories'];
+            $protein = $request->filled('custom_protein') ? (float) $validated['custom_protein'] : $nutrition['protein'];
+            $carbs = $request->filled('custom_carbs') ? (float) $validated['custom_carbs'] : $nutrition['carbohydrates'];
+            $fat = $request->filled('custom_fat') ? (float) $validated['custom_fat'] : $nutrition['fat'];
+            $fiber = $request->filled('custom_fiber') ? (float) $validated['custom_fiber'] : $nutrition['fiber'];
+            $caffeine = $nutrition['caffeine'];
             $customName = $validated['custom_food_name'] ?: $scan->identified_food_name;
         }
 
@@ -248,10 +240,30 @@ class ScannerController extends Controller
         ]);
 
         // Perbarui relasi food_id pada scan jika sebelumnya belum terhubung
-        if ($food && !$scan->food_id) {
+        if ($food && ! $scan->food_id) {
             $scan->update(['food_id' => $food->id]);
         }
 
         return redirect()->route('diary.index')->with('success', 'Makanan berhasil dicatat ke dalam Food Diary hari ini!');
+    }
+
+    /**
+     * @return array{portion_grams: float, calories: float, protein: float, carbohydrates: float, fat: float, fiber: ?float, caffeine: float}
+     */
+    private function aiNutritionForPortion(FoodScan $scan, float $portionGrams): array
+    {
+        $sourcePortion = max(1.0, (float) ($scan->estimated_portion_grams ?: $portionGrams));
+        $factor = $portionGrams / $sourcePortion;
+        $response = $scan->ai_response ?? [];
+
+        return [
+            'portion_grams' => $portionGrams,
+            'calories' => round(max(0, (float) ($response['ai_calories'] ?? 0)) * $factor, 1),
+            'protein' => round(max(0, (float) ($response['ai_protein'] ?? 0)) * $factor, 1),
+            'carbohydrates' => round(max(0, (float) ($response['ai_carbs'] ?? 0)) * $factor, 1),
+            'fat' => round(max(0, (float) ($response['ai_fat'] ?? 0)) * $factor, 1),
+            'fiber' => isset($response['ai_fiber']) ? round(max(0, (float) $response['ai_fiber']) * $factor, 1) : null,
+            'caffeine' => round(max(0, (float) ($response['ai_caffeine'] ?? 0)) * $factor, 1),
+        ];
     }
 }

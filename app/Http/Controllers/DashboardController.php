@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Food;
-use App\Models\FoodScan;
 use App\Models\MealLog;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -57,17 +56,18 @@ class DashboardController extends Controller
         ];
 
         // 5. Data tren 7 hari terakhir (Kalori & Protein)
+        $chartStart = $today->copy()->subDays(6)->startOfDay();
+        $chartLogs = MealLog::where('user_id', $user->id)
+            ->whereBetween('consumed_at', [$chartStart, $today->copy()->endOfDay()])
+            ->get(['consumed_at', 'calories', 'protein'])
+            ->groupBy(fn (MealLog $log): string => $log->consumed_at->toDateString());
         $chartLabels = [];
         $chartCalories = [];
         $chartProtein = [];
         for ($i = 6; $i >= 0; $i--) {
-            $day = Carbon::today()->subDays($i);
+            $day = $today->copy()->subDays($i);
+            $dayLogs = $chartLogs->get($day->toDateString(), collect());
             $chartLabels[] = $day->locale('id')->isoFormat('ddd, D MMM');
-            
-            $dayLogs = MealLog::where('user_id', $user->id)
-                ->whereDate('consumed_at', $day)
-                ->get();
-
             $chartCalories[] = round($dayLogs->sum('calories'), 1);
             $chartProtein[] = round($dayLogs->sum('protein'), 1);
         }

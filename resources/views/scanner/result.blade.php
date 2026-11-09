@@ -56,13 +56,29 @@
 
                     <h2 class="text-2xl sm:text-3xl font-black text-forest-950 tracking-tight font-display">{{ $scan->identified_food_name }}</h2>
 
-                    @if(!empty($scan->ai_response['notes']))
-                        <p class="text-xs text-charcoal-muted mt-3 p-4 rounded-2xl bg-cream-100/90 border border-cream-300/80 leading-relaxed font-normal">
-                            {{ $scan->ai_response['notes'] }}
-                        </p>
-                    @endif
+                     @if(!empty($scan->ai_response['notes']))
+                         <p class="text-xs text-charcoal-muted mt-3 p-4 rounded-2xl bg-cream-100/90 border border-cream-300/80 leading-relaxed font-normal">
+                             {{ $scan->ai_response['notes'] }}
+                         </p>
+                     @endif
+                     @if(!empty($scan->ai_response['portion_min_grams']) || !empty($scan->ai_response['portion_max_grams']) || !empty($scan->ai_response['portion_method']))
+                         <div class="mt-3 p-4 rounded-2xl bg-emerald-50/80 border border-emerald-200 text-xs text-emerald-950">
+                             <strong class="block">Validasi estimasi porsi</strong>
+                             <span class="block mt-1">Rentang visual: {{ round($scan->ai_response['portion_min_grams'] ?? $portionGrams) }}–{{ round($scan->ai_response['portion_max_grams'] ?? $portionGrams) }} gram</span>
+                             @if(!empty($scan->ai_response['portion_method']))<span class="block mt-1 text-emerald-800">Dasar: {{ $scan->ai_response['portion_method'] }}</span>@endif
+                         </div>
+                     @endif
+                     @if(!$selectedFood && !empty($scan->ai_response['nutrition_basis']))
+                         <div class="mt-3 p-4 rounded-2xl bg-blue-50/80 border border-blue-200 text-xs text-blue-950">
+                             <strong class="block">Dasar kalkulasi nutrisi AI</strong>
+                             <span class="block mt-1">{{ $scan->ai_response['nutrition_basis'] }}</span>
+                             @if(isset($scan->ai_response['nutrition_confidence']))
+                                 <span class="block mt-1 text-blue-800">Keyakinan kalkulasi: {{ round($scan->ai_response['nutrition_confidence'] * 100) }}%</span>
+                             @endif
+                         </div>
+                      @endif
 
-                    <!-- Detected Ingredients Chips -->
+                      <!-- Detected Ingredients Chips -->
                     @if(!empty($scan->ai_response['possible_ingredients']) && is_array($scan->ai_response['possible_ingredients']))
                         <div class="mt-4 pt-3.5 border-t border-cream-300/80">
                             <span class="text-[10px] font-extrabold text-charcoal-light uppercase tracking-wider block mb-2.5 font-display">Komponen Teridentifikasi:</span>
@@ -89,7 +105,7 @@
                     @else
                         <div class="flex items-center gap-2.5 text-amber-950 font-semibold bg-amber-50 p-3 rounded-2xl border border-amber-200">
                             <i data-lucide="info" class="w-4 h-4 text-amber-600 flex-shrink-0"></i>
-                            <span>Estimasi nutrisi standar berbasis komposisi visual.</span>
+                            <span>Belum ada padanan basis data. Nilai yang tersedia berasal dari estimasi AI dan perlu dikonfirmasi pada label kemasan.</span>
                         </div>
                     @endif
                 </div>

@@ -4,7 +4,20 @@
 @section('page_title', 'AI Food Scanner')
 
 @section('content')
-<div class="max-w-4xl mx-auto space-y-6">
+<div class="max-w-3xl mx-auto space-y-5">
+    <div class="flex items-start justify-between gap-4">
+        <div>
+            <p class="text-xs font-bold uppercase tracking-[0.18em] text-emerald-800">Langkah 1 dari 3</p>
+            <h2 class="mt-1 text-2xl sm:text-3xl font-black text-forest-950 font-display">Foto makanan Anda</h2>
+            <p class="mt-2 text-sm text-charcoal-muted">Gunakan foto yang terang dan memperlihatkan seluruh piring.</p>
+        </div>
+        <a href="{{ route('diary.index') }}" class="hidden sm:inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-white text-charcoal-muted border border-cream-300 text-xs font-bold hover:text-forest-950">Lihat jurnal</a>
+    </div>
+    <div class="grid grid-cols-3 gap-2 max-w-sm">
+        <div class="h-1.5 rounded-full bg-emerald-700"></div>
+        <div class="h-1.5 rounded-full bg-cream-300"></div>
+        <div class="h-1.5 rounded-full bg-cream-300"></div>
+    </div>
 
     <!-- AI Service Status & Info Banner -->
     @if(!$isAiConfigured)
@@ -37,37 +50,31 @@
         </div>
     @endif
 
-    <!-- Mode Switcher Tabs -->
-    <div class="flex items-center justify-center">
-        <div class="inline-flex p-1.5 rounded-2xl bg-white/90 border border-cream-300/80 shadow-xs gap-1.5 font-display">
-            <button type="button" id="tabUploadMode" onclick="setScannerMode('upload')"
-                class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition bg-gradient-to-r from-forest-900 to-emerald-900 text-white shadow-xs">
-                <i data-lucide="upload-cloud" class="w-4 h-4 text-emerald-300"></i>
-                <span>Unggah Foto</span>
-            </button>
-            <button type="button" id="tabCameraMode" onclick="setScannerMode('camera')"
-                class="flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition text-charcoal-muted hover:text-forest-950 hover:bg-cream-200">
-                <i data-lucide="camera" class="w-4 h-4 text-emerald-700"></i>
-                <span>Kamera Langsung</span>
-                <span class="text-[9px] px-2 py-0.5 rounded-full bg-champagne-200 text-forest-950 font-black">LIVE</span>
-            </button>
-        </div>
-    </div>
-
     <!-- Upload & Camera Box Card -->
     <div class="aesthetic-card p-7 sm:p-9 rounded-[2.5rem] relative overflow-hidden">
         <div class="text-center max-w-md mx-auto mb-7">
             <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-forest-900 to-emerald-800 text-white flex items-center justify-center mx-auto mb-3 shadow-lg shadow-forest-950/20 border border-emerald-600/30">
                 <i data-lucide="scan" class="w-7 h-7 text-emerald-300"></i>
             </div>
-            <h2 class="text-2xl font-black text-forest-950 tracking-tight font-display">Analisis Piring Makanan</h2>
-            <p class="text-xs text-charcoal-muted mt-1 leading-relaxed">
-                Unggah foto makanan Anda atau bidik piring secara langsung. AI akan mengidentifikasi jenis hidangan, porsi visual, dan kandungan gizinya dari database medis TKPI Kemenkes.
-            </p>
+             <h2 class="text-xl font-black text-forest-950 tracking-tight font-display">Pilih sumber foto</h2>
+             <p class="text-xs text-charcoal-muted mt-1 leading-relaxed">
+                 Unggah foto dari perangkat Anda atau gunakan kamera untuk mengambil foto baru.
+             </p>
         </div>
 
-        <!-- 1. Live Camera Viewfinder (Hidden by default) -->
-        <div id="cameraViewfinder" class="hidden mb-6">
+         <div class="flex flex-col sm:flex-row justify-center gap-2 mb-5">
+             <button type="button" onclick="document.getElementById('imageInput').click()" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-forest-900 text-white text-xs font-bold hover:bg-emerald-900 transition">
+                 <i data-lucide="upload" class="w-4 h-4"></i>
+                 Pilih dari perangkat
+             </button>
+             <button type="button" onclick="setScannerMode('camera')" class="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white text-charcoal text-xs font-bold border border-cream-300 hover:border-emerald-500 transition">
+                 <i data-lucide="camera" class="w-4 h-4 text-emerald-700"></i>
+                 Gunakan kamera
+             </button>
+         </div>
+
+         <!-- Live Camera Viewfinder -->
+         <div id="cameraViewfinder" class="hidden mb-6">
             <div class="relative rounded-3xl overflow-hidden bg-stone-950 border-2 border-emerald-600/60 shadow-2xl max-w-lg mx-auto aspect-[4/3] flex items-center justify-center">
                 <video id="cameraVideo" autoplay playsinline class="w-full h-full object-cover"></video>
                 <canvas id="cameraCanvas" class="hidden"></canvas>
@@ -192,8 +199,8 @@
     </div>
 
     <!-- Quick Nutrition Tips Bento -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div class="p-4 rounded-2xl bg-white/80 border border-stone-200/80 text-xs shadow-sm">
+    <div class="hidden grid-cols-1 md:grid-cols-3 gap-4">
+         <div class="p-4 rounded-2xl bg-white/80 border border-stone-200/80 text-xs shadow-sm">
             <div class="font-extrabold text-charcoal mb-1 flex items-center gap-1.5">
                 <i data-lucide="sun" class="w-4 h-4 text-emerald-700"></i>
                 <span>Pencahayaan Cukup</span>
@@ -217,7 +224,7 @@
     </div>
 
     <!-- Contoh Foto untuk Dicoba -->
-    <div class="bg-white/80 backdrop-blur-md p-5 sm:p-6 rounded-3xl border border-stone-200/90 shadow-sm">
+    <div class="hidden bg-white/80 backdrop-blur-md p-5 sm:p-6 rounded-3xl border border-stone-200/90 shadow-sm">
         <div class="flex items-center justify-between mb-4">
             <div>
                 <h3 class="text-sm font-black text-emerald-950 flex items-center gap-2">
@@ -243,18 +250,12 @@
     let cameraMediaStream = null;
 
     function setScannerMode(mode) {
-        const tabUpload = document.getElementById('tabUploadMode');
-        const tabCamera = document.getElementById('tabCameraMode');
         const cameraBox = document.getElementById('cameraViewfinder');
 
         if (mode === 'camera') {
-            tabCamera.className = 'flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition bg-emerald-800 text-white shadow-xs';
-            tabUpload.className = 'flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition text-charcoal-muted hover:text-emerald-900 hover:bg-emerald-50';
             cameraBox.classList.remove('hidden');
             startLiveCamera();
         } else {
-            tabUpload.className = 'flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition bg-emerald-800 text-white shadow-xs';
-            tabCamera.className = 'flex items-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs transition text-charcoal-muted hover:text-emerald-900 hover:bg-emerald-50';
             cameraBox.classList.add('hidden');
             stopLiveCamera();
         }

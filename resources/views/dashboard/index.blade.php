@@ -6,8 +6,7 @@
 @section('content')
 <div class="space-y-6 sm:space-y-8">
 
-    {{-- ══════════════ 1. HERO BENTO BANNER ══════════════ --}}
-    <div class="relative overflow-hidden p-6 sm:p-9 rounded-[2.5rem] text-white shadow-xl border border-emerald-600/30">
+    <div class="relative overflow-hidden p-6 sm:p-8 rounded-3xl text-white shadow-lg border border-emerald-600/30">
         <img src="{{ asset('images/hero/hero-food.jpg') }}" alt="Makanan sehat" class="absolute inset-0 w-full h-full object-cover">
         <div class="absolute inset-0 bg-gradient-to-r from-forest-950 via-forest-900/95 to-emerald-950/80"></div>
 
@@ -18,7 +17,7 @@
                     <span>NutriScan AI Active • Target Kalori Personal</span>
                 </div>
                 <h2 class="text-2xl sm:text-3xl lg:text-4xl font-black tracking-tight flex items-center gap-2 font-display">
-                    <span id="greetingPrefix">Halo</span>, {{ Auth::user()->name }}! 👋
+                    <span id="greetingPrefix">Halo</span>, {{ Auth::user()->name }}
                 </h2>
                 <p class="text-xs sm:text-sm text-emerald-100/80 leading-relaxed font-normal">
                     @if($caloriePercent < 50)
@@ -30,14 +29,7 @@
                     @endif
                 </p>
                 <div class="pt-1 flex items-center gap-3">
-                    <button type="button" onclick="triggerCelebrationConfetti()" class="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-emerald-100 text-xs font-bold backdrop-blur-md border border-white/20 transition-all">
-                        <span>Rayakan Hari Ini</span>
-                        <span>🎉</span>
-                    </button>
-                    <span class="text-xs text-champagne-300 font-bold flex items-center gap-1.5 font-display">
-                        <i data-lucide="flame" class="w-3.5 h-3.5 text-amber-400 fill-amber-400"></i>
-                        <span>Streak 3 Hari Disiplin</span>
-                    </span>
+                    <span class="text-xs text-emerald-100/80 font-medium">Catat makanan untuk melihat progres harian Anda.</span>
                 </div>
             </div>
 

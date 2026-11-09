@@ -9,9 +9,13 @@ use Throwable;
 class AIService implements AIServiceInterface
 {
     protected string $provider;
+
     protected ?string $baseUrl;
+
     protected ?string $apiKey;
+
     protected string $model;
+
     protected bool $demoMode;
 
     public function __construct()
@@ -20,18 +24,18 @@ class AIService implements AIServiceInterface
         $this->baseUrl = rtrim(config('services.nutriscan_ai.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
         $this->apiKey = config('services.nutriscan_ai.api_key');
         $this->model = config('services.nutriscan_ai.model', 'gemini-3.8-flash');
-        $this->demoMode = (bool) config('services.nutriscan_ai.demo_mode', true);
+        $this->demoMode = (bool) config('services.nutriscan_ai.demo_mode', false);
     }
 
     public function isConfigured(): bool
     {
-        return !empty($this->apiKey);
+        return ! empty($this->apiKey);
     }
 
     public function isGemini(): bool
     {
-        return $this->provider === 'gemini' 
-            || str_contains($this->baseUrl ?? '', 'googleapis.com') 
+        return $this->provider === 'gemini'
+            || str_contains($this->baseUrl ?? '', 'googleapis.com')
             || str_starts_with($this->apiKey ?? '', 'AIza');
     }
 
@@ -41,7 +45,7 @@ class AIService implements AIServiceInterface
     protected function findNestedValue(array $data, array $keys)
     {
         foreach ($keys as $key) {
-            if (array_key_exists($key, $data) && !is_array($data[$key]) && $data[$key] !== '' && $data[$key] !== null) {
+            if (array_key_exists($key, $data) && ! is_array($data[$key]) && $data[$key] !== '' && $data[$key] !== null) {
                 return $data[$key];
             }
         }
@@ -53,6 +57,7 @@ class AIService implements AIServiceInterface
                 }
             }
         }
+
         return null;
     }
 
@@ -62,26 +67,25 @@ class AIService implements AIServiceInterface
      */
     protected function parseFoodJson(?string $content): ?array
     {
-        if (!$content) {
+        if (! $content) {
             return null;
         }
 
-        // Bersihkan berbagai bentuk markdown code fence
         $clean = trim($content);
         $clean = preg_replace('/^```(?:json)?\s*/i', '', $clean);
         $clean = preg_replace('/\s*```$/i', '', $clean);
         $clean = trim($clean);
-
         $parsed = json_decode($clean, true);
 
-        // Jika belum array, coba ekstrak objek JSON pertama di dalam teks
-        if (!is_array($parsed)) {
-            if (preg_match('/\{.*\}/s', $clean, $m)) {
-                $parsed = json_decode($m[0], true);
+        if (! is_array($parsed)) {
+            $start = strpos($clean, '{');
+            $end = strrpos($clean, '}');
+            if ($start !== false && $end !== false && $end > $start) {
+                $parsed = json_decode(substr($clean, $start, $end - $start + 1), true);
             }
         }
 
-        if (!is_array($parsed)) {
+        if (! is_array($parsed)) {
             return null;
         }
 
@@ -90,13 +94,22 @@ class AIService implements AIServiceInterface
             'food_name', 'nama_makanan', 'nama', 'name', 'detected_food', 'dish', 'hidangan',
         ]);
 
-        if (!$name || !is_string($name)) {
+        if (! $name || ! is_string($name)) {
             return null;
         }
 
         $portion = $this->findNestedValue($parsed, [
             'estimated_portion_grams', 'portion_grams', 'berat_bersih_estimasi_g',
             'berat_g', 'estimasi_porsi', 'portion',
+        ]);
+        $portionMin = $this->findNestedValue($parsed, [
+            'portion_min_grams', 'estimated_portion_min_grams', 'porsi_min_gram',
+        ]);
+        $portionMax = $this->findNestedValue($parsed, [
+            'portion_max_grams', 'estimated_portion_max_grams', 'porsi_max_gram',
+        ]);
+        $portionMethod = $this->findNestedValue($parsed, [
+            'portion_method', 'metode_estimasi_porsi', 'basis_porsi',
         ]);
 
         $confidence = $this->findNestedValue($parsed, ['confidence', 'keyakinan', 'skor']);
@@ -117,21 +130,66 @@ class AIService implements AIServiceInterface
         $fat = $this->findNestedValue($parsed, ['lemak_total_g', 'fat', 'lemak']);
         $fiber = $this->findNestedValue($parsed, ['serat_g', 'fiber', 'serat']);
         $caffeine = $this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein']);
+        $nutritionBasis = $this->findNestedValue($parsed, ['nutrition_basis', 'dasar_kalkulasi_nutrisi']);
+        $nutritionConfidence = $this->findNestedValue($parsed, ['nutrition_confidence', 'keyakinan_nutrisi']);
 
         $notes = $this->findNestedValue($parsed, ['notes', 'catatan', 'catatan_kesehatan']);
+
+        $estimatedPortion = is_numeric($portion) ? (float) $portion : null;
+        $minimumPortion = is_numeric($portionMin) ? (float) $portionMin : null;
+        $maximumPortion = is_numeric($portionMax) ? (float) $portionMax : null;
+        $confidenceValue = is_numeric($confidence) ? (float) $confidence : null;
+        $nutritionConfidenceValue = is_numeric($nutritionConfidence) ? (float) $nutritionConfidence : null;
+
+        if ($confidenceValue !== null && $confidenceValue > 1 && $confidenceValue <= 100) {
+            $confidenceValue /= 100;
+        }
+
+        if ($nutritionConfidenceValue !== null && $nutritionConfidenceValue > 1 && $nutritionConfidenceValue <= 100) {
+            $nutritionConfidenceValue /= 100;
+        }
+
+        $numericValues = [$estimatedPortion, $minimumPortion, $maximumPortion, $confidenceValue, $nutritionConfidenceValue, $calories, $protein, $carbs, $fat, $fiber, $caffeine];
+        if (collect($numericValues)->contains(fn ($value) => $value !== null && $value < 0)) {
+            return null;
+        }
+
+        if ($estimatedPortion === null || $estimatedPortion > 2000 || ($minimumPortion !== null && $maximumPortion !== null && $minimumPortion > $maximumPortion)) {
+            return null;
+        }
+
+        if (($confidenceValue !== null && $confidenceValue > 1) || ($nutritionConfidenceValue !== null && $nutritionConfidenceValue > 1)) {
+            return null;
+        }
+
+        $hasCompleteMacros = collect([$calories, $protein, $carbs, $fat])->every(fn ($value) => is_numeric($value));
+        if (! $hasCompleteMacros) {
+            return null;
+        }
+
+        $calculatedCalories = ((float) $protein * 4) + ((float) $carbs * 4) + ((float) $fat * 9);
+        $calorieTolerance = max(40.0, (float) $calories * 0.35);
+        if (abs((float) $calories - $calculatedCalories) > $calorieTolerance) {
+            return null;
+        }
 
         return [
             'food_name' => trim((string) $name),
             'possible_ingredients' => $ingredients,
-            'estimated_portion_grams' => is_numeric($portion) ? (float) $portion : 200.0,
-            'confidence' => is_numeric($confidence) ? (float) $confidence : 0.9,
-            'notes' => is_string($notes) ? $notes : 'Hasil identifikasi visual AI.',
+            'estimated_portion_grams' => $estimatedPortion,
+            'portion_min_grams' => $minimumPortion,
+            'portion_max_grams' => $maximumPortion,
+            'portion_method' => is_string($portionMethod) ? trim($portionMethod) : null,
+            'confidence' => $confidenceValue,
+            'notes' => is_string($notes) ? $notes : null,
             'ai_calories' => is_numeric($calories) ? (float) $calories : null,
             'ai_protein' => is_numeric($protein) ? (float) $protein : null,
             'ai_carbs' => is_numeric($carbs) ? (float) $carbs : null,
             'ai_fat' => is_numeric($fat) ? (float) $fat : null,
             'ai_fiber' => is_numeric($fiber) ? (float) $fiber : null,
             'ai_caffeine' => is_numeric($caffeine) ? (float) $caffeine : null,
+            'nutrition_basis' => is_string($nutritionBasis) ? trim($nutritionBasis) : null,
+            'nutrition_confidence' => $nutritionConfidenceValue,
             'raw_response' => $parsed,
         ];
     }
@@ -142,9 +200,9 @@ class AIService implements AIServiceInterface
     public function identifyFood(string $imagePath, string $mimeType = 'image/jpeg', ?string $originalFilename = null): array
     {
         // 1. Cek jika API Key belum terpasang
-        if (!$this->isConfigured()) {
+        if (! $this->isConfigured()) {
             if ($this->demoMode) {
-                return $this->detectSmartFoodFromImage($imagePath, $originalFilename);
+                return $this->unavailableFoodResult('Mode demo tidak menghasilkan prediksi otomatis. Konfigurasikan provider AI untuk analisis gambar.');
             }
 
             return [
@@ -161,7 +219,7 @@ class AIService implements AIServiceInterface
         }
 
         // 2. Baca file gambar
-        if (!file_exists($imagePath)) {
+        if (! file_exists($imagePath)) {
             return [
                 'success' => false,
                 'is_demo' => false,
@@ -178,17 +236,24 @@ class AIService implements AIServiceInterface
         $imageData = base64_encode(file_get_contents($imagePath));
         $dataUri = "data:{$mimeType};base64,{$imageData}";
 
-        $systemPrompt = <<<PROMPT
+        $systemPrompt = <<<'PROMPT'
 Kamu adalah AI spesialis identifikasi MAKANAN DAN MINUMAN serta estimasi porsi untuk aplikasi NutriScan AI.
 Tugasmu:
 1. Identifikasi nama makanan ATAU minuman utama pada foto (utamakan istilah kuliner yang umum di Indonesia).
    - Deteksi juga MINUMAN seperti: kopi (kopi hitam, kopi susu, espresso, cappuccino, latte, americano, mocha, kopi instan/sachet), teh (teh manis, es teh, teh hijau, lemon tea), jus (jeruk, alpukat, mangga), susu, smoothie, milkshake, boba/milk tea, soda, es campur, es cendol, es kelapa muda, wedang jahe, minuman kemasan, dan lain-lain.
    - Untuk minuman, sebutkan penyajiannya bila terlihat (panas/dingin, dengan es, dengan susu, dengan gula, dsb).
 2. Sebutkan kemungkinan bahan utama yang terlihat.
-3. Perkirakan berat porsi wajar untuk satu porsi sajian tersebut dalam gram (integer). Untuk minuman, gunakan asumsi 1 gram ~ 1 ml (misal 1 gelas 200ml = 200 gram).
-4. Berikan tingkat keyakinan (confidence) antara 0.00 hingga 1.00.
-5. Berikan catatan singkat bahwa porsi adalah perkiraan visual dan pengguna dapat mengonfirmasi.
-6. Estimasi KANDUNGAN KAFEIN total untuk seluruh porsi yang terlihat dalam miligram (integer).
+3. Estimasikan porsi aktual yang TERLIHAT, bukan porsi standar. Gunakan ukuran wadah/piring, diameter, kedalaman, jumlah potongan, dan kepadatan makanan sebagai pembanding. Untuk minuman, gunakan asumsi 1 gram ~ 1 ml.
+4. Berikan estimasi porsi tengah dalam gram serta rentang realistis minimum-maksimum (selisih rentang jangan dibuat terlalu sempit). Jika sebagian makanan tertutup atau perspektif buruk, turunkan confidence.
+5. Berikan tingkat keyakinan (confidence) antara 0.00 hingga 1.00 dan metode/bukti estimasi porsi secara singkat.
+6. Hitung nutrisi TOTAL untuk seluruh porsi: kalori, protein, karbohidrat, lemak, serat, dan kafein.
+   - Prioritas pertama: baca label Informasi Nilai Gizi pada kemasan dan kalikan jumlah sajian yang terlihat.
+   - Jika label tidak terlihat, hitung dari setiap bahan dan estimasi beratnya menggunakan komposisi pangan standar.
+   - Jangan menggunakan angka generik berdasarkan kategori makanan. Nilai nol hanya jika zat tersebut memang secara wajar tidak ada.
+   - Pastikan kalori masuk akal terhadap rumus 4×protein + 4×karbohidrat + 9×lemak.
+   - Jelaskan dasar kalkulasi secara singkat dan beri nutrition_confidence 0.00–1.00.
+7. Berikan catatan singkat bahwa porsi dan nutrisi adalah estimasi visual yang perlu dikonfirmasi pengguna.
+8. Estimasi KANDUNGAN KAFEIN total untuk seluruh porsi yang terlihat dalam miligram (integer).
    - Gunakan angka rujukan USDA FoodData Central sebagai acuan (per 100 ml/gram):
      * Kopi hitam seduh tubruk ~40 mg/100ml; Americano ~26 mg/100ml; Espresso ~212 mg/100ml (1 shot 30ml ~ 64 mg)
      * Cappuccino ~33 mg/100ml; Caffè Latte ~27 mg/100ml; Mocha ~28 mg/100ml; Macchiato ~140 mg/100ml
@@ -207,8 +272,18 @@ Struktur:
   "food_name": "Nama Makanan atau Minuman",
   "possible_ingredients": ["bahan 1", "bahan 2"],
   "estimated_portion_grams": 250,
+  "portion_min_grams": 200,
+  "portion_max_grams": 320,
+  "portion_method": "Dibandingkan dengan diameter piring dan tinggi tumpukan makanan.",
   "confidence": 0.95,
+  "calories": 320,
+  "protein_g": 18,
+  "carbohydrates": 35,
+  "fat": 12,
+  "fiber": 4,
   "caffeine_mg": 40,
+  "nutrition_basis": "Label kemasan terbaca atau rincian bahan dan berat yang digunakan untuk kalkulasi.",
+  "nutrition_confidence": 0.85,
   "notes": "Catatan singkat estimasi porsi visual."
 }
 PROMPT;
@@ -222,21 +297,7 @@ PROMPT;
         } catch (Throwable $e) {
             Log::error('AI Vision Exception', ['error' => $e->getMessage()]);
 
-            if ($this->demoMode) {
-                return $this->detectSmartFoodFromImage($imagePath, $originalFilename);
-            }
-
-            return [
-                'success' => false,
-                'is_demo' => false,
-                'food_name' => null,
-                'possible_ingredients' => [],
-                'estimated_portion_grams' => null,
-                'confidence' => null,
-                'notes' => null,
-                'raw_response' => null,
-                'error_message' => 'Terjadi kendala saat menghubungi AI: ' . $e->getMessage(),
-            ];
+            return $this->unavailableFoodResult('Terjadi kendala saat menghubungi AI. Silakan coba lagi.');
         }
     }
 
@@ -258,7 +319,7 @@ PROMPT;
                 [
                     'role' => 'user',
                     'parts' => [
-                        ['text' => $systemPrompt . "\nAnalisis foto makanan ini dan kembalikan hanya JSON terstruktur sesuai format."],
+                        ['text' => $systemPrompt."\nAnalisis foto makanan ini dan kembalikan hanya JSON terstruktur sesuai format."],
                         [
                             'inline_data' => [
                                 'mime_type' => $mimeType,
@@ -278,33 +339,22 @@ PROMPT;
         foreach ($endpoints as $endpoint) {
             $response = Http::withHeaders([
                 'x-goog-api-key' => $this->apiKey,
-                'Content-Type'   => 'application/json',
+                'Content-Type' => 'application/json',
             ])->timeout(25)->post($endpoint, $payload);
 
-            if (!$response->failed()) break;
+            if (! $response->failed()) {
+                break;
+            }
 
-            // Jika 503 overloaded, langsung fallback tanpa retry (hindari timeout PHP)
             if ($response->status() === 503) {
-                Log::warning('Gemini 503 overloaded, fallback to demo', ['endpoint' => $endpoint]);
-                if ($this->demoMode) {
-                    return $this->detectSmartFoodFromImage('', $originalFilename);
-                }
-                return [
-                    'success'                 => false,
-                    'is_demo'                 => false,
-                    'food_name'               => null,
-                    'possible_ingredients'    => [],
-                    'estimated_portion_grams' => null,
-                    'confidence'              => null,
-                    'notes'                   => null,
-                    'raw_response'            => null,
-                    'error_message'           => 'Server Gemini sedang sangat sibuk (503). Silakan coba beberapa saat lagi.',
-                ];
+                Log::warning('Gemini Vision unavailable', ['endpoint' => $endpoint]);
+
+                return $this->unavailableFoodResult('Server Gemini sedang sangat sibuk. Silakan coba beberapa saat lagi.');
             }
 
             Log::warning('Gemini Vision endpoint failed, trying next', [
                 'endpoint' => $endpoint,
-                'status'   => $response->status(),
+                'status' => $response->status(),
             ]);
         }
 
@@ -312,34 +362,31 @@ PROMPT;
             $body = $response->json();
             $errMsg = $body['error']['message'] ?? $response->body();
             Log::error('Gemini Vision Request Failed', ['status' => $response->status(), 'body' => $errMsg]);
-            if ($this->demoMode) {
-                return $this->detectSmartFoodFromImage('', $originalFilename);
-            }
+
             return [
-                'success'                  => false,
-                'is_demo'                  => false,
-                'food_name'                => null,
-                'possible_ingredients'     => [],
-                'estimated_portion_grams'  => null,
-                'confidence'               => null,
-                'notes'                    => null,
-                'raw_response'             => null,
-                'error_message'            => 'Gagal memproses gambar melalui Google Gemini (' . $response->status() . '): ' . $errMsg,
+                'success' => false,
+                'is_demo' => false,
+                'food_name' => null,
+                'possible_ingredients' => [],
+                'estimated_portion_grams' => null,
+                'confidence' => null,
+                'notes' => null,
+                'raw_response' => null,
+                'error_message' => 'Gagal memproses gambar melalui Google Gemini ('.$response->status().'): '.$errMsg,
             ];
         }
 
         $json = $response->json();
         $content = $json['candidates'][0]['content']['parts'][0]['text'] ?? null;
 
-        if (!$content) {
-            return $this->detectSmartFoodFromImage('', $originalFilename);
+        if (! $content) {
+            return $this->unavailableFoodResult('AI tidak mengembalikan hasil analisis. Silakan coba foto lain.');
         }
 
-        $cleanContent = trim(preg_replace('/^```(?:json)?\s*|\s*```$/m', '', $content));
-        $parsed = json_decode($cleanContent, true);
+        $parsed = $this->parseFoodJson($content);
 
-        if (!is_array($parsed) || empty($parsed['food_name'])) {
-            return $this->detectSmartFoodFromImage('', $originalFilename);
+        if (! $parsed) {
+            return $this->unavailableFoodResult('AI mengembalikan data makanan yang tidak valid. Silakan coba foto lain.');
         }
 
         return [
@@ -347,15 +394,21 @@ PROMPT;
             'is_demo' => false,
             'food_name' => $parsed['food_name'],
             'possible_ingredients' => $parsed['possible_ingredients'] ?? [],
-            'estimated_portion_grams' => isset($parsed['estimated_portion_grams']) ? (float)$parsed['estimated_portion_grams'] : 200.0,
-            'confidence' => isset($parsed['confidence']) ? (float)$parsed['confidence'] : 0.96,
-            'notes' => $parsed['notes'] ?? 'Dianalisis langsung secara presisi oleh Google Gemini Vision AI.',
-            'ai_caffeine' => isset($parsed['caffeine_mg']) && is_numeric($parsed['caffeine_mg'])
-                ? (float) $parsed['caffeine_mg']
-                : ($this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein']) !== null
-                    ? (float) $this->findNestedValue($parsed, ['kafein_mg', 'caffeine_mg', 'caffeine', 'kafein'])
-                    : null),
-            'raw_response' => $parsed,
+            'estimated_portion_grams' => $parsed['estimated_portion_grams'],
+            'portion_min_grams' => isset($parsed['portion_min_grams']) ? (float) $parsed['portion_min_grams'] : null,
+            'portion_max_grams' => isset($parsed['portion_max_grams']) ? (float) $parsed['portion_max_grams'] : null,
+            'portion_method' => isset($parsed['portion_method']) ? (string) $parsed['portion_method'] : null,
+            'confidence' => $parsed['confidence'],
+            'notes' => $parsed['notes'],
+            'ai_calories' => $parsed['ai_calories'],
+            'ai_protein' => $parsed['ai_protein'],
+            'ai_carbs' => $parsed['ai_carbs'],
+            'ai_fat' => $parsed['ai_fat'],
+            'ai_fiber' => $parsed['ai_fiber'],
+            'ai_caffeine' => $parsed['ai_caffeine'],
+            'nutrition_basis' => $parsed['nutrition_basis'],
+            'nutrition_confidence' => $parsed['nutrition_confidence'],
+            'raw_response' => $parsed['raw_response'],
             'error_message' => null,
         ];
     }
@@ -366,7 +419,7 @@ PROMPT;
     protected function identifyFoodWithOpenAI(string $dataUri, string $systemPrompt, ?string $originalFilename): array
     {
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer ' . $this->apiKey,
+            'Authorization' => 'Bearer '.$this->apiKey,
             'Content-Type' => 'application/json',
         ])->timeout(35)->post("{$this->baseUrl}/chat/completions", [
             'model' => $this->model ?: 'gpt-4o-mini',
@@ -386,9 +439,7 @@ PROMPT;
 
         if ($response->failed()) {
             Log::error('AI Vision Request Failed', ['status' => $response->status(), 'body' => $response->body()]);
-            if ($this->demoMode) {
-                return $this->detectSmartFoodFromImage('', $originalFilename);
-            }
+
             return [
                 'success' => false,
                 'is_demo' => false,
@@ -398,20 +449,20 @@ PROMPT;
                 'confidence' => null,
                 'notes' => null,
                 'raw_response' => null,
-                'error_message' => 'Gagal memproses gambar melalui AI (' . $response->status() . ').',
+                'error_message' => 'Gagal memproses gambar melalui AI ('.$response->status().').',
             ];
         }
 
         $json = $response->json();
         $content = $json['choices'][0]['message']['content'] ?? null;
-        if (!$content) {
-            return $this->detectSmartFoodFromImage('', $originalFilename);
+        if (! $content) {
+            return $this->unavailableFoodResult('AI tidak mengembalikan hasil analisis. Silakan coba foto lain.');
         }
 
         $parsed = $this->parseFoodJson($content);
 
-        if (!$parsed) {
-            return $this->detectSmartFoodFromImage('', $originalFilename);
+        if (! $parsed) {
+            return $this->unavailableFoodResult('AI mengembalikan data makanan yang tidak valid. Silakan coba foto lain.');
         }
 
         return [
@@ -428,6 +479,8 @@ PROMPT;
             'ai_fat' => $parsed['ai_fat'],
             'ai_fiber' => $parsed['ai_fiber'],
             'ai_caffeine' => $parsed['ai_caffeine'],
+            'nutrition_basis' => $parsed['nutrition_basis'],
+            'nutrition_confidence' => $parsed['nutrition_confidence'],
             'raw_response' => $parsed['raw_response'],
             'error_message' => null,
         ];
@@ -440,11 +493,11 @@ PROMPT;
     {
         $contextInfo = '';
         if ($userContext) {
-            $contextInfo = "\nInformasi profil pengguna:\n" .
-                "- Nama: " . ($userContext['name'] ?? 'Pengguna') . "\n" .
-                "- Target Kalori Harian: " . ($userContext['calorie_goal'] ?? '2000') . " kkal\n" .
-                "- Target Protein: " . ($userContext['protein_goal'] ?? '60') . " g\n" .
-                "- Preferensi Diet: " . ($userContext['dietary_preferences'] ?? 'Tidak ada batasan khusus') . "\n";
+            $contextInfo = "\nInformasi profil pengguna:\n".
+                '- Nama: '.($userContext['name'] ?? 'Pengguna')."\n".
+                '- Target Kalori Harian: '.($userContext['calorie_goal'] ?? '2000')." kkal\n".
+                '- Target Protein: '.($userContext['protein_goal'] ?? '60')." g\n".
+                '- Preferensi Diet: '.($userContext['dietary_preferences'] ?? 'Tidak ada batasan khusus')."\n";
         }
 
         $systemPrompt = <<<PROMPT
@@ -457,7 +510,7 @@ Pedoman penting:
 {$contextInfo}
 PROMPT;
 
-        if (!$this->isConfigured()) {
+        if (! $this->isConfigured()) {
             if ($this->demoMode) {
                 return [
                     'success' => true,
@@ -497,7 +550,7 @@ PROMPT;
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Terjadi kesalahan sistem asisten AI: ' . $e->getMessage(),
+                'error_message' => 'Terjadi kesalahan sistem asisten AI: '.$e->getMessage(),
             ];
         }
     }
@@ -519,7 +572,7 @@ PROMPT;
         foreach ($messages as $msg) {
             $role = ($msg['role'] === 'assistant') ? 'model' : 'user';
             $contents[] = [
-                'role'  => $role,
+                'role' => $role,
                 'parts' => [['text' => (string) $msg['content']]],
             ];
         }
@@ -528,7 +581,7 @@ PROMPT;
             'systemInstruction' => [
                 'parts' => [['text' => $systemPrompt]],
             ],
-            'contents'         => $contents,
+            'contents' => $contents,
             'generationConfig' => [
                 'temperature' => 0.7,
             ],
@@ -538,25 +591,28 @@ PROMPT;
         foreach ($endpoints as $endpoint) {
             $response = Http::withHeaders([
                 'x-goog-api-key' => $this->apiKey,
-                'Content-Type'   => 'application/json',
+                'Content-Type' => 'application/json',
             ])->timeout(20)->post($endpoint, $payload);
 
-            if (!$response->failed()) break;
+            if (! $response->failed()) {
+                break;
+            }
 
             // Jika 503 overloaded, langsung kembalikan error tanpa retry
             if ($response->status() === 503) {
                 Log::warning('Gemini 503 overloaded on chat', ['endpoint' => $endpoint]);
+
                 return [
-                    'success'       => false,
-                    'is_demo'       => false,
-                    'reply'         => '',
+                    'success' => false,
+                    'is_demo' => false,
+                    'reply' => '',
                     'error_message' => 'Server Gemini sedang sangat sibuk. Silakan coba beberapa detik lagi.',
                 ];
             }
 
             Log::warning('Gemini Chat endpoint failed, trying next', [
                 'endpoint' => $endpoint,
-                'status'   => $response->status(),
+                'status' => $response->status(),
             ]);
         }
 
@@ -564,11 +620,12 @@ PROMPT;
             $body = $response->json();
             $errMsg = $body['error']['message'] ?? $response->body();
             Log::error('Gemini Assistant Request Failed', ['status' => $response->status(), 'body' => $errMsg]);
+
             return [
-                'success'       => false,
-                'is_demo'       => false,
-                'reply'         => '',
-                'error_message' => 'Gagal menghubungi Google Gemini API (' . $response->status() . '): ' . $errMsg,
+                'success' => false,
+                'is_demo' => false,
+                'reply' => '',
+                'error_message' => 'Gagal menghubungi Google Gemini API ('.$response->status().'): '.$errMsg,
             ];
         }
 
@@ -602,7 +659,7 @@ PROMPT;
         }
 
         $response = Http::withHeaders([
-            'Authorization' => 'Bearer ' . $this->apiKey,
+            'Authorization' => 'Bearer '.$this->apiKey,
             'Content-Type' => 'application/json',
         ])->timeout(30)->post("{$this->baseUrl}/chat/completions", [
             'model' => $this->model,
@@ -612,11 +669,12 @@ PROMPT;
 
         if ($response->failed()) {
             Log::error('AI Assistant Request Failed', ['status' => $response->status(), 'body' => $response->body()]);
+
             return [
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Gagal menghubungi asisten AI (' . $response->status() . ').',
+                'error_message' => 'Gagal menghubungi asisten AI ('.$response->status().').',
             ];
         }
 
@@ -642,32 +700,32 @@ PROMPT;
 
         // [kata kunci => mg kafein per 100 g/ml]
         $reference = [
-            'decaf'            => 0.2,
-            'macchiato'        => 140.0,
-            'espresso'         => 212.0,
-            'vietnam'          => 40.0,
-            'kopi hitam'       => 40.0,
-            'kopi tubruk'      => 40.0,
-            'kopi susu'        => 25.0,
-            'kopi instan'      => 25.0,
-            'kopi'             => 40.0,
-            'americano'        => 26.0,
-            'cappuccino'       => 33.0,
-            'latte'            => 27.0,
-            'mocha'            => 28.0,
-            'matcha'           => 32.0,
-            'teh tarik'        => 15.0,
-            'minuman energi'   => 32.0,
-            'soda'             => 8.0,
-            'berkarbonasi'     => 8.0,
-            'dark chocolate'   => 80.0,
-            'cokelat batang'   => 20.0,
-            'boba'             => 10.0,
-            'milk tea'         => 10.0,
-            'lemon tea'        => 8.0,
-            'es teh'           => 10.0,
-            'teh'              => 10.0,
-            'cokelat panas'    => 5.0,
+            'decaf' => 0.2,
+            'macchiato' => 140.0,
+            'espresso' => 212.0,
+            'vietnam' => 40.0,
+            'kopi hitam' => 40.0,
+            'kopi tubruk' => 40.0,
+            'kopi susu' => 25.0,
+            'kopi instan' => 25.0,
+            'kopi' => 40.0,
+            'americano' => 26.0,
+            'cappuccino' => 33.0,
+            'latte' => 27.0,
+            'mocha' => 28.0,
+            'matcha' => 32.0,
+            'teh tarik' => 15.0,
+            'minuman energi' => 32.0,
+            'soda' => 8.0,
+            'berkarbonasi' => 8.0,
+            'dark chocolate' => 80.0,
+            'cokelat batang' => 20.0,
+            'boba' => 10.0,
+            'milk tea' => 10.0,
+            'lemon tea' => 8.0,
+            'es teh' => 10.0,
+            'teh' => 10.0,
+            'cokelat panas' => 5.0,
         ];
 
         foreach ($reference as $keyword => $mgPer100) {
@@ -679,12 +737,27 @@ PROMPT;
         return 0.0;
     }
 
+    protected function unavailableFoodResult(string $message): array
+    {
+        return [
+            'success' => false,
+            'is_demo' => false,
+            'food_name' => null,
+            'possible_ingredients' => [],
+            'estimated_portion_grams' => null,
+            'confidence' => null,
+            'notes' => null,
+            'raw_response' => null,
+            'error_message' => $message,
+        ];
+    }
+
     /**
      * Smart heuristic food detector for simulation and testing mode.
      */
     public function detectSmartFoodFromImage(string $imagePath, ?string $originalFilename = null): array
     {
-        $searchString = strtolower(($originalFilename ?: '') . ' ' . basename($imagePath));
+        $searchString = strtolower(($originalFilename ?: '').' '.basename($imagePath));
 
         // 1. Deteksi berbasis nama file yang diunggah
         $catalog = [
@@ -1109,7 +1182,7 @@ PROMPT;
                     'possible_ingredients' => $item['possible_ingredients'],
                     'estimated_portion_grams' => $item['estimated_portion_grams'],
                     'confidence' => $item['confidence'],
-                    'notes' => '[AI VISION ENGINE] ' . $item['notes'],
+                    'notes' => '[AI VISION ENGINE] '.$item['notes'],
                     'ai_caffeine' => $this->estimateDemoCaffeine($item['food_name'], $item['estimated_portion_grams']),
                     'raw_response' => [
                         'detected_item' => $item['food_name'],
@@ -1132,9 +1205,12 @@ PROMPT;
                         $height = imagesy($img);
 
                         // Ambil sampel warna tengah gambar
-                        $sampleR = 0; $sampleG = 0; $sampleB = 0; $count = 0;
-                        for ($x = (int)($width * 0.3); $x < (int)($width * 0.7); $x += 15) {
-                            for ($y = (int)($height * 0.3); $y < (int)($height * 0.7); $y += 15) {
+                        $sampleR = 0;
+                        $sampleG = 0;
+                        $sampleB = 0;
+                        $count = 0;
+                        for ($x = (int) ($width * 0.3); $x < (int) ($width * 0.7); $x += 15) {
+                            for ($y = (int) ($height * 0.3); $y < (int) ($height * 0.7); $y += 15) {
                                 $rgb = imagecolorat($img, $x, $y);
                                 $sampleR += ($rgb >> 16) & 0xFF;
                                 $sampleG += ($rgb >> 8) & 0xFF;
@@ -1152,6 +1228,7 @@ PROMPT;
                             // Jika dominan coklat keemasan / roti bun & daging burger (R > 130, G > 80, B < 80)
                             if ($avgR > 130 && $avgG > 80 && $avgB < 95 && abs($avgR - $avgG) > 25) {
                                 $burger = $catalog['burger'];
+
                                 return [
                                     'success' => true,
                                     'is_demo' => true,
@@ -1159,7 +1236,7 @@ PROMPT;
                                     'possible_ingredients' => $burger['possible_ingredients'],
                                     'estimated_portion_grams' => $burger['estimated_portion_grams'],
                                     'confidence' => 0.94,
-                                    'notes' => '[AI VISION VISUAL ANALYSIS] ' . $burger['notes'],
+                                    'notes' => '[AI VISION VISUAL ANALYSIS] '.$burger['notes'],
                                     'ai_caffeine' => 0.0,
                                     'raw_response' => ['detected_item' => 'Burger Daging Sapi', 'mode' => 'color_spectral'],
                                     'error_message' => null,
@@ -1168,7 +1245,7 @@ PROMPT;
                         }
                     }
                 }
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
                 // Abaikan kesalahan analisis gambar
             }
         }
@@ -1185,7 +1262,7 @@ PROMPT;
             'possible_ingredients' => $fallback['possible_ingredients'],
             'estimated_portion_grams' => $fallback['estimated_portion_grams'],
             'confidence' => 0.92,
-            'notes' => '[AI VISION ENGINE] ' . $fallback['notes'],
+            'notes' => '[AI VISION ENGINE] '.$fallback['notes'],
             'ai_caffeine' => $this->estimateDemoCaffeine($fallback['food_name'], $fallback['estimated_portion_grams']),
             'raw_response' => ['detected_item' => $fallback['food_name'], 'mode' => 'intelligent_fallback'],
             'error_message' => null,
@@ -1204,7 +1281,7 @@ PROMPT;
             'possible_ingredients' => ['Nasi Putih', 'Ayam Bakar', 'Sambal', 'Lalapan'],
             'estimated_portion_grams' => 280.0,
             'confidence' => 0.94,
-            'notes' => '[HASIL SIMULASI DEMO] ' . ($extraNote ?: 'Hasil identifikasi visual demonstrasi. Hubungkan API Key 9Router untuk hasil AI vision nyata.'),
+            'notes' => '[HASIL SIMULASI DEMO] '.($extraNote ?: 'Hasil identifikasi visual demonstrasi. Hubungkan API Key 9Router untuk hasil AI vision nyata.'),
             'raw_response' => [
                 'is_mock' => true,
                 'simulated_at' => now()->toISOString(),
