@@ -13,6 +13,7 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\View\View;
+use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 
 class ScannerController extends Controller
 {
@@ -45,25 +46,40 @@ class ScannerController extends Controller
                 'file',
                 'image',
                 'mimes:jpeg,png,webp',
-                'max:5120', // Maksimal 5 MB
+                'max:15360', // Maksimal 15 MB
             ],
         ], [
             'image.required' => 'Silakan pilih foto makanan yang ingin dianalisis.',
             'image.image' => 'File yang diunggah harus berupa gambar.',
             'image.mimes' => 'Format gambar yang didukung hanya JPEG, PNG, dan WEBP.',
-            'image.max' => 'Ukuran gambar tidak boleh melebihi 5 MB.',
+            'image.max' => 'Ukuran gambar tidak boleh melebihi 15 MB. Kompres foto terlebih dahulu jika terlalu besar.',
         ]);
 
         $file = $request->file('image');
-        $storedPath = $file->store('food_scans', 'local');
-        $absolutePath = Storage::disk('local')->path($storedPath);
+        $disk = Storage::disk('ai_scans');
+        $useS3 = $disk->getAdapter() instanceof AwsS3V3Adapter;
 
-        $aiResult = $this->aiService->identifyFood($absolutePath, $file->getMimeType(), $file->getClientOriginalName());
+        if ($useS3) {
+            // Serverless read-only: AI membaca dari path sementara, gambar disimpan ke object storage setelah sukses.
+            $localPath = $file->getRealPath();
+            $storedPath = $file->hashName('scans');
+        } else {
+            $storedPath = $file->store('scans', 'ai_scans');
+            $localPath = $disk->path($storedPath);
+        }
+
+        $aiResult = $this->aiService->identifyFood($localPath, $file->getMimeType(), $file->getClientOriginalName());
 
         if (! ($aiResult['success'] ?? false) || empty($aiResult['food_name'])) {
-            Storage::disk('local')->delete($storedPath);
+            if (! $useS3) {
+                $disk->delete($storedPath);
+            }
 
             return back()->with('error', $aiResult['error_message'] ?? 'AI tidak dapat mengidentifikasi makanan pada foto.');
+        }
+
+        if ($useS3) {
+            $disk->put($storedPath, file_get_contents($localPath), ['visibility' => 'private']);
         }
 
         $identifiedName = $aiResult['food_name'];
@@ -105,10 +121,10 @@ class ScannerController extends Controller
             ->where('user_id', Auth::id())
             ->firstOrFail();
 
-        abort_unless(Storage::disk('local')->exists($scan->image_path), 404);
+        abort_unless(Storage::disk('ai_scans')->exists($scan->image_path), 404);
 
-        return response(Storage::disk('local')->get($scan->image_path))
-            ->header('Content-Type', Storage::disk('local')->mimeType($scan->image_path))
+        return response(Storage::disk('ai_scans')->get($scan->image_path))
+            ->header('Content-Type', Storage::disk('ai_scans')->mimeType($scan->image_path))
             ->header('Cache-Control', 'private, max-age=300');
     }
 

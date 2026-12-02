@@ -48,7 +48,7 @@ class NutriScanScannerTest extends TestCase
 
     public function test_scanner_processes_image_and_matches_database_food(): void
     {
-        Storage::fake('local');
+        Storage::fake('ai_scans');
         $user = User::factory()->create();
 
         // Buat makanan di database
@@ -159,8 +159,8 @@ class NutriScanScannerTest extends TestCase
 
     public function test_failed_ai_analysis_does_not_persist_scan_and_deletes_upload(): void
     {
-        Storage::fake('local');
-        $filesBefore = Storage::disk('local')->allFiles('food_scans');
+        Storage::fake('ai_scans');
+        $filesBefore = Storage::disk('ai_scans')->allFiles('scans');
         $user = User::factory()->create();
 
         $mockAi = $this->mock(AIServiceInterface::class);
@@ -177,12 +177,12 @@ class NutriScanScannerTest extends TestCase
         $response->assertRedirect('/scanner');
         $response->assertSessionHas('error', 'AI gagal menganalisis gambar.');
         $this->assertDatabaseCount('food_scans', 0);
-        $this->assertSame($filesBefore, Storage::disk('local')->allFiles('food_scans'));
+        $this->assertSame($filesBefore, Storage::disk('ai_scans')->allFiles('scans'));
     }
 
     public function test_single_shared_token_does_not_match_unrelated_database_food(): void
     {
-        Storage::fake('local');
+        Storage::fake('ai_scans');
         $user = User::factory()->create();
         Food::create([
             'name' => 'Nasi Ayam Bakar',
@@ -222,7 +222,7 @@ class NutriScanScannerTest extends TestCase
         $user = User::factory()->create();
         $scan = FoodScan::create([
             'user_id' => $user->id,
-            'image_path' => 'food_scans/isotonic.jpg',
+            'image_path' => 'scans/isotonic.jpg',
             'identified_food_name' => 'Air Isotonik',
             'estimated_portion_grams' => 500,
             'confidence' => 0.9,
@@ -250,7 +250,7 @@ class NutriScanScannerTest extends TestCase
         $user = User::factory()->create();
         $scan = FoodScan::create([
             'user_id' => $user->id,
-            'image_path' => 'food_scans/unknown.jpg',
+            'image_path' => 'scans/unknown.jpg',
             'identified_food_name' => 'Minuman Tidak Dikenal',
             'estimated_portion_grams' => 500,
             'confidence' => 0.5,
@@ -274,7 +274,7 @@ class NutriScanScannerTest extends TestCase
 
         $scan = FoodScan::create([
             'user_id' => $user1->id,
-            'image_path' => 'food_scans/sample.jpg',
+            'image_path' => 'scans/sample.jpg',
             'identified_food_name' => 'Nasi Goreng',
             'status' => 'completed',
         ]);
@@ -289,13 +289,13 @@ class NutriScanScannerTest extends TestCase
 
     public function test_user_can_access_their_own_private_scan_image(): void
     {
-        Storage::fake('local');
+        Storage::fake('ai_scans');
         $user = User::factory()->create();
-        Storage::disk('local')->put('food_scans/sample.jpg', 'image-content');
+        Storage::disk('ai_scans')->put('scans/sample.jpg', 'image-content');
 
         $scan = FoodScan::create([
             'user_id' => $user->id,
-            'image_path' => 'food_scans/sample.jpg',
+            'image_path' => 'scans/sample.jpg',
             'identified_food_name' => 'Nasi Goreng',
             'status' => 'completed',
         ]);

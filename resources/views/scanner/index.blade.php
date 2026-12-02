@@ -138,7 +138,7 @@
                     </div>
                     <div>
                         <p class="text-sm font-extrabold text-forest-950 font-display">Seret & lepas foto di sini, atau <span class="text-emerald-800 underline">pilih dari file</span></p>
-                        <p class="text-xs text-charcoal-light mt-1">Format JPEG, PNG, dan WEBP (Maksimal 5 MB)</p>
+                        <p class="text-xs text-charcoal-light mt-1">Format JPEG, PNG, dan WEBP (Maksimal 15 MB)</p>
                     </div>
                 </div>
 
@@ -172,7 +172,7 @@
             <div class="mt-6 flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div class="text-[11px] text-charcoal-muted flex items-center gap-1.5 font-display">
                     <i data-lucide="shield-check" class="w-4 h-4 text-emerald-700"></i>
-                    <span>Tersambung ke Basis Data Gizi TKPI Kemenkes & USDA</span>
+                    <span>Basis Data Gizi TKPI Kemenkes & USDA siap digunakan</span>
                 </div>
 
                 <button type="submit" id="analyzeBtn" disabled

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -199,6 +200,8 @@ class AIService implements AIServiceInterface
      */
     public function identifyFood(string $imagePath, string $mimeType = 'image/jpeg', ?string $originalFilename = null): array
     {
+        @set_time_limit(150);
+
         // 1. Cek jika API Key belum terpasang
         if (! $this->isConfigured()) {
             if ($this->demoMode) {
@@ -418,72 +421,134 @@ PROMPT;
      */
     protected function identifyFoodWithOpenAI(string $dataUri, string $systemPrompt, ?string $originalFilename): array
     {
-        $response = Http::withHeaders([
-            'Authorization' => 'Bearer '.$this->apiKey,
-            'Content-Type' => 'application/json',
-        ])->timeout(35)->post("{$this->baseUrl}/chat/completions", [
-            'model' => $this->model ?: 'gpt-4o-mini',
-            'messages' => [
-                ['role' => 'system', 'content' => $systemPrompt],
-                [
-                    'role' => 'user',
-                    'content' => [
-                        ['type' => 'text', 'text' => 'Analisis foto makanan ini dan kembalikan JSON terstruktur sesuai format.'],
-                        ['type' => 'image_url', 'image_url' => ['url' => $dataUri]],
+        $fallbackModels = array_map('trim', explode(',', (string) config('services.nutriscan_ai.fallback_model', '')));
+        $models = array_values(array_unique(array_filter(array_merge(
+            [$this->model ?: 'gemini-3.8-flash'],
+            $fallbackModels
+        ))));
+
+        $lastResponse = null;
+        $lastError = null;
+        $receivedUnusableResult = false;
+
+        foreach ($models as $model) {
+            $perModelTimeout = $model === $models[0] ? 12 : 30;
+
+            try {
+                $response = Http::withHeaders([
+                    'Authorization' => 'Bearer '.$this->apiKey,
+                    'Content-Type' => 'application/json',
+                ])->connectTimeout(5)->timeout($perModelTimeout)->post("{$this->baseUrl}/chat/completions", [
+                    'model' => $model,
+                    'messages' => [
+                        ['role' => 'system', 'content' => $systemPrompt],
+                        [
+                            'role' => 'user',
+                            'content' => [
+                                ['type' => 'text', 'text' => 'Analisis foto makanan ini dan kembalikan JSON terstruktur sesuai format.'],
+                                ['type' => 'image_url', 'image_url' => ['url' => $dataUri]],
+                            ],
+                        ],
                     ],
-                ],
-            ],
-            'response_format' => ['type' => 'json_object'],
-            'temperature' => 0.2,
+                    'response_format' => ['type' => 'json_object'],
+                    'temperature' => 0.2,
+                ]);
+            } catch (Throwable $exception) {
+                $lastError = $exception->getMessage();
+                Log::warning('GripHub vision model connection failed', ['model' => $model, 'error' => $lastError]);
+
+                continue;
+            }
+
+            $lastResponse = $response;
+
+            if ($response->failed()) {
+                Log::warning('GripHub vision model failed', ['model' => $model, 'status' => $response->status()]);
+
+                continue;
+            }
+
+            $content = $response->json('choices.0.message.content');
+            $parsed = $content ? $this->parseFoodJson($content) : null;
+
+            if ($parsed) {
+                return [
+                    'success' => true,
+                    'is_demo' => false,
+                    'food_name' => $parsed['food_name'],
+                    'possible_ingredients' => $parsed['possible_ingredients'],
+                    'estimated_portion_grams' => $parsed['estimated_portion_grams'],
+                    'portion_min_grams' => $parsed['portion_min_grams'],
+                    'portion_max_grams' => $parsed['portion_max_grams'],
+                    'portion_method' => $parsed['portion_method'],
+                    'confidence' => $parsed['confidence'],
+                    'notes' => $parsed['notes'],
+                    'ai_calories' => $parsed['ai_calories'],
+                    'ai_protein' => $parsed['ai_protein'],
+                    'ai_carbs' => $parsed['ai_carbs'],
+                    'ai_fat' => $parsed['ai_fat'],
+                    'ai_fiber' => $parsed['ai_fiber'],
+                    'ai_caffeine' => $parsed['ai_caffeine'],
+                    'nutrition_basis' => $parsed['nutrition_basis'],
+                    'nutrition_confidence' => $parsed['nutrition_confidence'],
+                    'raw_response' => $parsed['raw_response'] + ['served_model' => $model],
+                    'error_message' => null,
+                ];
+            }
+
+            $receivedUnusableResult = true;
+            Log::warning('GripHub vision model returned unusable result', ['model' => $model]);
+        }
+
+        Log::error('GripHub Vision Request Failed', [
+            'status' => $lastResponse?->status(),
+            'body' => $lastResponse?->body(),
+            'error' => $lastError,
         ]);
 
-        if ($response->failed()) {
-            Log::error('AI Vision Request Failed', ['status' => $response->status(), 'body' => $response->body()]);
-
-            return [
-                'success' => false,
-                'is_demo' => false,
-                'food_name' => null,
-                'possible_ingredients' => [],
-                'estimated_portion_grams' => null,
-                'confidence' => null,
-                'notes' => null,
-                'raw_response' => null,
-                'error_message' => 'Gagal memproses gambar melalui AI ('.$response->status().').',
-            ];
-        }
-
-        $json = $response->json();
-        $content = $json['choices'][0]['message']['content'] ?? null;
-        if (! $content) {
-            return $this->unavailableFoodResult('AI tidak mengembalikan hasil analisis. Silakan coba foto lain.');
-        }
-
-        $parsed = $this->parseFoodJson($content);
-
-        if (! $parsed) {
-            return $this->unavailableFoodResult('AI mengembalikan data makanan yang tidak valid. Silakan coba foto lain.');
-        }
+        $errorMessage = match (true) {
+            $receivedUnusableResult => 'AI mengembalikan data makanan yang tidak valid. Silakan coba foto lain.',
+            $lastResponse !== null => $this->formatOpenAiError($lastResponse),
+            default => 'Tidak dapat menghubungi GripHub. Periksa koneksi internet atau URL provider.',
+        };
 
         return [
-            'success' => true,
+            'success' => false,
             'is_demo' => false,
-            'food_name' => $parsed['food_name'],
-            'possible_ingredients' => $parsed['possible_ingredients'],
-            'estimated_portion_grams' => $parsed['estimated_portion_grams'],
-            'confidence' => $parsed['confidence'],
-            'notes' => $parsed['notes'],
-            'ai_calories' => $parsed['ai_calories'],
-            'ai_protein' => $parsed['ai_protein'],
-            'ai_carbs' => $parsed['ai_carbs'],
-            'ai_fat' => $parsed['ai_fat'],
-            'ai_fiber' => $parsed['ai_fiber'],
-            'ai_caffeine' => $parsed['ai_caffeine'],
-            'nutrition_basis' => $parsed['nutrition_basis'],
-            'nutrition_confidence' => $parsed['nutrition_confidence'],
-            'raw_response' => $parsed['raw_response'],
-            'error_message' => null,
+            'food_name' => null,
+            'possible_ingredients' => [],
+            'estimated_portion_grams' => null,
+            'confidence' => null,
+            'notes' => null,
+            'raw_response' => null,
+            'error_message' => $errorMessage,
         ];
+    }
+
+    protected function formatOpenAiError(?Response $response): string
+    {
+        if ($response === null) {
+            return 'GripHub tidak mengembalikan respons. Periksa konfigurasi provider dan coba lagi.';
+        }
+
+        $body = $response->json();
+        $message = is_array($body)
+            ? ($body['error']['message'] ?? $body['message'] ?? null)
+            : null;
+
+        if ($response->status() === 401) {
+            return 'API key GripHub tidak valid atau tidak memiliki akses.';
+        }
+
+        if ($response->status() === 404) {
+            return 'Model atau endpoint GripHub tidak ditemukan. Periksa NUTRISCAN_AI_BASE_URL dan nama model.';
+        }
+
+        if ($response->status() === 429) {
+            return 'Kuota atau batas request GripHub telah tercapai. Coba lagi nanti.';
+        }
+
+        return 'Gagal memproses gambar melalui GripHub ('.$response->status().')'.($message ? ': '.$message : '.');
     }
 
     /**
@@ -661,7 +726,7 @@ PROMPT;
         $response = Http::withHeaders([
             'Authorization' => 'Bearer '.$this->apiKey,
             'Content-Type' => 'application/json',
-        ])->timeout(30)->post("{$this->baseUrl}/chat/completions", [
+        ])->connectTimeout(5)->timeout(15)->post("{$this->baseUrl}/chat/completions", [
             'model' => $this->model,
             'messages' => $formattedMessages,
             'temperature' => 0.7,

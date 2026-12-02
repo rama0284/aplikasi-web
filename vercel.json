@@ -1,0 +1,14 @@
+{
+    "version": 2,
+    "buildCommand": "chmod +x build.sh && bash build.sh",
+    "functions": {
+        "api/index.php": {
+            "runtime": "vercel-php@0.8.0",
+            "maxDuration": 60
+        }
+    },
+    "routes": [
+        { "src": "/build/(.*)", "dest": "/public/build/$1" },
+        { "src": "/(.*)", "dest": "/api/index.php" }
+    ]
+}
