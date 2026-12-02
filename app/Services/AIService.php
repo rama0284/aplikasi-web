@@ -766,34 +766,56 @@ PROMPT;
             }
         }
 
-        $response = Http::withHeaders([
-            'Authorization' => 'Bearer '.$this->apiKey,
-            'Content-Type' => 'application/json',
-        ])->connectTimeout(5)->timeout(15)->post("{$this->baseUrl}/chat/completions", [
-            'model' => $this->model,
-            'messages' => $formattedMessages,
-            'temperature' => 0.7,
-        ]);
+        $fallbackModels = array_map('trim', explode(',', (string) config('services.nutriscan_ai.fallback_model', '')));
+        $models = array_values(array_unique(array_filter(array_merge([$this->model], $fallbackModels))));
+        $lastStatus = null;
 
-        if ($response->failed()) {
-            Log::error('AI Assistant Request Failed', ['status' => $response->status(), 'body' => $response->body()]);
+        foreach ($models as $model) {
+            try {
+                $response = Http::withHeaders([
+                    'Authorization' => 'Bearer '.$this->apiKey,
+                    'Content-Type' => 'application/json',
+                ])->connectTimeout(3)->timeout(10)->post("{$this->baseUrl}/chat/completions", [
+                    'model' => $model,
+                    'messages' => $formattedMessages,
+                    'temperature' => 0.7,
+                ]);
+            } catch (Throwable $exception) {
+                Log::warning('AI Assistant model connection failed', [
+                    'model' => $model,
+                    'error' => $exception->getMessage(),
+                ]);
 
-            return [
-                'success' => false,
-                'is_demo' => false,
-                'reply' => '',
-                'error_message' => 'Gagal menghubungi asisten AI ('.$response->status().').',
-            ];
+                continue;
+            }
+
+            $lastStatus = $response->status();
+            if ($response->failed()) {
+                Log::warning('AI Assistant model failed', ['model' => $model, 'status' => $lastStatus]);
+
+                continue;
+            }
+
+            $reply = $this->extractMessageContent($response->json('choices.0.message.content'));
+            if ($reply !== null) {
+                return [
+                    'success' => true,
+                    'is_demo' => false,
+                    'reply' => $reply,
+                    'error_message' => null,
+                ];
+            }
+
+            Log::warning('AI Assistant model returned empty content', ['model' => $model]);
         }
 
-        $json = $response->json();
-        $reply = $json['choices'][0]['message']['content'] ?? 'Maaf, saya tidak dapat merumuskan jawaban saat ini.';
-
         return [
-            'success' => true,
+            'success' => false,
             'is_demo' => false,
-            'reply' => $reply,
-            'error_message' => null,
+            'reply' => '',
+            'error_message' => $lastStatus === 503
+                ? 'Semua model asisten AI sedang sibuk. Silakan coba beberapa saat lagi.'
+                : 'Asisten AI belum dapat merespons. Silakan coba lagi.',
         ];
     }
 
