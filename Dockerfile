@@ -5,10 +5,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends git unzip libpq
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 WORKDIR /var/www/html
 COPY composer.json composer.lock ./
-RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
+RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader --no-scripts
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
+RUN composer dump-autoload --no-dev --optimize
 RUN npm run build && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs bootstrap/cache && chmod -R ug+rw storage bootstrap/cache
 
 ENV PORT=10000
