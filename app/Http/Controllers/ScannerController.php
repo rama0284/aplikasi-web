@@ -129,7 +129,10 @@ class ScannerController extends Controller
             ->firstOrFail();
 
         if ($scan->image_data !== null) {
-            $imageData = base64_decode($scan->image_data, true);
+            $encodedImage = is_resource($scan->image_data)
+                ? stream_get_contents($scan->image_data)
+                : $scan->image_data;
+            $imageData = is_string($encodedImage) ? base64_decode($encodedImage, true) : false;
             abort_unless(is_string($imageData), 404);
 
             return response($imageData)
