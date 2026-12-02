@@ -24,7 +24,7 @@ class AIService implements AIServiceInterface
         $this->provider = config('services.nutriscan_ai.provider', 'gemini');
         $this->baseUrl = rtrim(config('services.nutriscan_ai.base_url', 'https://generativelanguage.googleapis.com/v1beta'), '/');
         $this->apiKey = config('services.nutriscan_ai.api_key');
-        $this->model = config('services.nutriscan_ai.model', 'gemini-3.8-flash');
+        $this->model = config('services.nutriscan_ai.model', 'gemini-2.5-flash');
         $this->demoMode = (bool) config('services.nutriscan_ai.demo_mode', false);
     }
 

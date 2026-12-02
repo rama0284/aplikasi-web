@@ -93,6 +93,41 @@ class NutriScanScannerTest extends TestCase
         $response->assertRedirect("/scan/{$scan->id}");
     }
 
+    public function test_ai_uses_google_gemini_for_food_analysis(): void
+    {
+        config()->set('services.nutriscan_ai.provider', 'gemini');
+        config()->set('services.nutriscan_ai.base_url', 'https://generativelanguage.googleapis.com/v1beta');
+        config()->set('services.nutriscan_ai.api_key', 'test-gemini-key');
+        config()->set('services.nutriscan_ai.model', 'gemini-2.5-flash');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent' => Http::response([
+                'candidates' => [['content' => ['parts' => [['text' => json_encode([
+                    'food_name' => 'Nasi Goreng',
+                    'estimated_portion_grams' => 300,
+                    'confidence' => 0.9,
+                    'calories' => 500,
+                    'protein_g' => 15,
+                    'carbohydrates' => 70,
+                    'fat' => 18,
+                    'fiber' => 4,
+                    'caffeine_mg' => 0,
+                    'nutrition_basis' => 'Estimasi visual bahan dan porsi.',
+                    'nutrition_confidence' => 0.8,
+                ])]]]]],
+            ]),
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'scan');
+        file_put_contents($path, 'image');
+
+        $result = (new AIService)->identifyFood($path, 'image/jpeg');
+
+        unlink($path);
+        $this->assertTrue($result['success']);
+        $this->assertSame('Nasi Goreng', $result['food_name']);
+        Http::assertSent(fn ($request) => $request->hasHeader('x-goog-api-key', 'test-gemini-key'));
+    }
+
     public function test_ai_rejects_incomplete_nutrition_calculation(): void
     {
         config()->set('services.nutriscan_ai.provider', '9router');
