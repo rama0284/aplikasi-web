@@ -810,13 +810,29 @@ PROMPT;
         }
 
         return [
-            'success' => false,
-            'is_demo' => false,
-            'reply' => '',
-            'error_message' => $lastStatus === 503
-                ? 'Semua model asisten AI sedang sibuk. Silakan coba beberapa saat lagi.'
-                : 'Asisten AI belum dapat merespons. Silakan coba lagi.',
+            'success' => true,
+            'is_demo' => true,
+            'reply' => $this->localNutritionReply($messages),
+            'error_message' => null,
         ];
+    }
+
+    protected function localNutritionReply(array $messages): string
+    {
+        $lastUserMessage = collect($messages)->last(
+            fn (array $message): bool => ($message['role'] ?? null) === 'user'
+        );
+        $question = Str::lower((string) ($lastUserMessage['content'] ?? ''));
+
+        if (str_contains($question, 'protein')) {
+            return "Saat layanan AI sedang sibuk, berikut panduan praktis untuk mencukupi protein dari lauk lokal.\n\nTarget 70 g protein dapat dibagi menjadi 20–25 g setiap makan utama:\n- Sarapan: 2 telur + 1 gelas susu, sekitar 20 g protein.\n- Siang: 100 g ayam atau ikan + nasi dan sayur, sekitar 25–30 g.\n- Malam: 100 g tempe + 100 g tahu, sekitar 25–30 g.\n\nAlternatif murah: telur, tempe, tahu, ikan kembung, tongkol, ayam, susu, dan kacang-kacangan. Angka dapat berbeda menurut ukuran, resep, dan cara memasak.";
+        }
+
+        if (str_contains($question, 'kalori')) {
+            return 'Saat layanan AI sedang sibuk, gunakan cara sederhana ini: tentukan porsi, cek nilai gizi per 100 gram, lalu hitung nilai per 100 gram × berat porsi ÷ 100. Untuk makanan campuran, jumlahkan perkiraan setiap bahan dan minyak yang digunakan. Hasilnya tetap berupa estimasi karena resep dan porsi dapat berbeda.';
+        }
+
+        return 'Layanan AI sedang sibuk, tetapi Anda tetap dapat memakai prinsip Isi Piringku: setengah piring sayur dan buah, seperempat sumber karbohidrat, dan seperempat lauk berprotein. Pilih makanan yang bervariasi, batasi gula, garam, serta gorengan, dan sesuaikan porsinya dengan target harian Anda. Untuk kondisi medis khusus, konsultasikan dengan dokter atau ahli gizi.';
     }
 
     /**
