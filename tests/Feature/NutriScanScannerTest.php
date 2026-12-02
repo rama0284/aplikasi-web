@@ -128,6 +128,49 @@ class NutriScanScannerTest extends TestCase
         $this->assertSame($food->id, $scan->food_id);
     }
 
+    public function test_scanner_matches_long_ai_description_to_the_most_specific_food(): void
+    {
+        Storage::fake('ai_scans');
+        $user = User::factory()->create();
+        Food::create([
+            'name' => 'Sate Ayam',
+            'category' => 'Lauk Pauk',
+            'calories_per_100g' => 180.0,
+            'protein_per_100g' => 20.0,
+            'carbohydrates_per_100g' => 5.0,
+            'fat_per_100g' => 8.0,
+        ]);
+        $specificFood = Food::create([
+            'name' => 'Sate Ayam Bumbu Kacang',
+            'category' => 'Lauk Pauk',
+            'calories_per_100g' => 220.0,
+            'protein_per_100g' => 18.0,
+            'carbohydrates_per_100g' => 12.0,
+            'fat_per_100g' => 11.0,
+        ]);
+
+        $mockAi = $this->mock(AIServiceInterface::class);
+        $mockAi->shouldReceive('identifyFood')->once()->andReturn([
+            'success' => true,
+            'is_demo' => false,
+            'food_name' => 'Sate ayam dengan bumbu kacang, lontong, dan taburan bawang goreng',
+            'possible_ingredients' => ['Ayam', 'Bumbu kacang', 'Lontong'],
+            'estimated_portion_grams' => 365.0,
+            'confidence' => 0.78,
+            'notes' => null,
+            'raw_response' => [],
+            'error_message' => null,
+        ]);
+
+        $response = $this->actingAs($user)->post('/scanner', [
+            'image' => UploadedFile::fake()->create('sate.jpg', 500, 'image/jpeg'),
+        ]);
+
+        $scan = FoodScan::where('user_id', $user->id)->firstOrFail();
+        $response->assertRedirect("/scan/{$scan->id}");
+        $this->assertSame($specificFood->id, $scan->food_id);
+    }
+
     public function test_ai_uses_google_gemini_for_food_analysis(): void
     {
         config()->set('services.nutriscan_ai.provider', 'gemini');
@@ -138,7 +181,7 @@ class NutriScanScannerTest extends TestCase
         Http::fake([
             'https://generativelanguage.googleapis.com/v1/models/gemini-2.5-flash:generateContent' => Http::response([
                 'candidates' => [['content' => ['parts' => [['text' => json_encode([
-                    'food_name' => 'Nasi Goreng',
+                    'food_name' => 'Nasi Goreng dengan acar, kerupuk, dan taburan bawang goreng',
                     'estimated_portion_grams' => 300,
                     'confidence' => 0.9,
                     'calories' => 500,
@@ -225,6 +268,42 @@ class NutriScanScannerTest extends TestCase
         $this->assertSame(0.0, $result['ai_protein']);
         $this->assertSame(25.0, $result['ai_carbs']);
         $this->assertSame(0.95, $result['nutrition_confidence']);
+    }
+
+    public function test_ai_accepts_openai_content_parts(): void
+    {
+        config()->set('services.nutriscan_ai.provider', '9router');
+        config()->set('services.nutriscan_ai.base_url', 'https://ai.test/v1');
+        config()->set('services.nutriscan_ai.api_key', 'test-key');
+        config()->set('services.nutriscan_ai.model', 'vision-test');
+        config()->set('services.nutriscan_ai.fallback_model', '');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://ai.test/v1/chat/completions' => Http::response([
+                'choices' => [['message' => ['content' => [[
+                    'type' => 'text',
+                    'text' => json_encode([
+                        'food_name' => 'Sate Ayam dengan lontong dan bawang goreng',
+                        'estimated_portion_grams' => 300,
+                        'confidence' => 0.9,
+                        'calories' => 480,
+                        'protein_g' => 30,
+                        'carbohydrates' => 45,
+                        'fat' => 20,
+                        'fiber' => 3,
+                        'caffeine_mg' => 0,
+                    ]),
+                ]]]]],
+            ]),
+        ]);
+        $path = tempnam(sys_get_temp_dir(), 'scan');
+        file_put_contents($path, 'image');
+
+        $result = (new AIService)->identifyFood($path, 'image/jpeg');
+
+        unlink($path);
+        $this->assertTrue($result['success']);
+        $this->assertSame('Sate Ayam', $result['food_name']);
     }
 
     public function test_failed_ai_analysis_does_not_persist_scan_and_deletes_upload(): void

@@ -5,6 +5,7 @@ namespace App\Services;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Throwable;
 
 class AIService implements AIServiceInterface
@@ -60,6 +61,39 @@ class AIService implements AIServiceInterface
         }
 
         return null;
+    }
+
+    protected function extractMessageContent(mixed $content): ?string
+    {
+        if (is_string($content)) {
+            return $content;
+        }
+
+        if (! is_array($content)) {
+            return null;
+        }
+
+        $textParts = collect($content)
+            ->map(fn (mixed $part): ?string => is_array($part) && is_string($part['text'] ?? null) ? $part['text'] : null)
+            ->filter()
+            ->implode("\n");
+
+        return $textParts !== '' ? $textParts : null;
+    }
+
+    protected function normalizeFoodName(string $name): string
+    {
+        $normalized = trim($name, " \t\n\r\0\x0B\"'.");
+        $normalized = preg_replace('/\s+/u', ' ', $normalized) ?? $normalized;
+        $normalized = preg_split('/\s+(?:dengan|disajikan\s+dengan|beserta|dilengkapi\s+dengan)\s+/iu', $normalized, 2)[0];
+        $normalized = preg_split('/[,;:]/u', $normalized, 2)[0];
+        $words = preg_split('/\s+/u', trim($normalized)) ?: [];
+
+        if (count($words) > 6) {
+            $words = array_slice($words, 0, 6);
+        }
+
+        return Str::title(implode(' ', $words));
     }
 
     /**
@@ -174,8 +208,13 @@ class AIService implements AIServiceInterface
             return null;
         }
 
+        $normalizedName = $this->normalizeFoodName($name);
+        if ($normalizedName === '') {
+            return null;
+        }
+
         return [
-            'food_name' => trim((string) $name),
+            'food_name' => $normalizedName,
             'possible_ingredients' => $ingredients,
             'estimated_portion_grams' => $estimatedPortion,
             'portion_min_grams' => $minimumPortion,
@@ -243,9 +282,13 @@ class AIService implements AIServiceInterface
 Kamu adalah AI spesialis identifikasi MAKANAN DAN MINUMAN serta estimasi porsi untuk aplikasi NutriScan AI.
 Tugasmu:
 1. Identifikasi nama makanan ATAU minuman utama pada foto (utamakan istilah kuliner yang umum di Indonesia).
+   - food_name WAJIB berupa nama menu ringkas 2-6 kata, bukan kalimat atau daftar semua bahan.
+   - Jangan masukkan frasa seperti "dengan", "disajikan dengan", "beserta", daftar pendamping, atau taburan ke food_name.
+   - Pertahankan pembeda inti yang memang bagian nama menu, misalnya "Sate Ayam Bumbu Kacang", "Ayam Geprek Sambal Bawang", atau "Nasi Goreng Spesial".
+   - Contoh: hidangan sate ayam dengan bumbu kacang, lontong, dan bawang goreng harus menghasilkan food_name "Sate Ayam Bumbu Kacang". Lontong dan bawang goreng masuk ke possible_ingredients.
    - Deteksi juga MINUMAN seperti: kopi (kopi hitam, kopi susu, espresso, cappuccino, latte, americano, mocha, kopi instan/sachet), teh (teh manis, es teh, teh hijau, lemon tea), jus (jeruk, alpukat, mangga), susu, smoothie, milkshake, boba/milk tea, soda, es campur, es cendol, es kelapa muda, wedang jahe, minuman kemasan, dan lain-lain.
-   - Untuk minuman, sebutkan penyajiannya bila terlihat (panas/dingin, dengan es, dengan susu, dengan gula, dsb).
-2. Sebutkan kemungkinan bahan utama yang terlihat.
+   - Untuk minuman, masukkan penyajian hanya jika menjadi nama menu umum, misalnya "Es Teh Manis" atau "Kopi Susu".
+2. Sebutkan kemungkinan bahan utama dan pendamping yang terlihat.
 3. Estimasikan porsi aktual yang TERLIHAT, bukan porsi standar. Gunakan ukuran wadah/piring, diameter, kedalaman, jumlah potongan, dan kepadatan makanan sebagai pembanding. Untuk minuman, gunakan asumsi 1 gram ~ 1 ml.
 4. Berikan estimasi porsi tengah dalam gram serta rentang realistis minimum-maksimum (selisih rentang jangan dibuat terlalu sempit). Jika sebagian makanan tertutup atau perspektif buruk, turunkan confidence.
 5. Berikan tingkat keyakinan (confidence) antara 0.00 hingga 1.00 dan metode/bukti estimasi porsi secara singkat.
@@ -468,7 +511,7 @@ PROMPT;
                 continue;
             }
 
-            $content = $response->json('choices.0.message.content');
+            $content = $this->extractMessageContent($response->json('choices.0.message.content'));
             $parsed = $content ? $this->parseFoodJson($content) : null;
 
             if ($parsed) {

@@ -151,7 +151,7 @@
                                     data-fiber="{{ $f->fiber_per_100g ?? 0 }}"
                                     data-caffeine="{{ $f->caffeine_mg ?? 0 }}"
                                     data-source="{{ $f->nutrition_source }}"
-                                    {{ ($selectedFood && $selectedFood->id === $f->id) || (!$selectedFood && stripos($f->name, $scan->identified_food_name) !== false) ? 'selected' : '' }}>
+                                    {{ $selectedFood?->id === $f->id ? 'selected' : '' }}>
                                     {{ $f->name }} ({{ $f->category }}) — {{ $f->calories_per_100g }} kkal/100g
                                 </option>
                             @endforeach

@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 use League\Flysystem\AwsS3V3\AwsS3V3Adapter;
 
@@ -79,23 +80,19 @@ class ScannerController extends Controller
         }
 
         if ($useS3) {
-            $disk->put($storedPath, file_get_contents($localPath), ['visibility' => 'private']);
+            $imageContents = file_get_contents($localPath);
+            $stored = is_string($imageContents) && $disk->put($storedPath, $imageContents, [
+                'visibility' => 'private',
+                'ContentType' => $file->getMimeType(),
+            ]);
+
+            if (! $stored) {
+                return back()->with('error', 'Foto berhasil dianalisis, tetapi gagal disimpan. Silakan coba lagi.');
+            }
         }
 
         $identifiedName = $aiResult['food_name'];
-
-        // 1. Pencocokan tepat (Exact match)
-        $matchedFood = Food::whereRaw('LOWER(name) = ?', [strtolower($identifiedName)])->first();
-
-        // 2. Pencocokan parsial dua arah
-        if (! $matchedFood) {
-            $matchedFood = Food::where('name', 'LIKE', '%'.$identifiedName.'%')
-                ->orWhereRaw("? LIKE CONCAT('%', name, '%')", [$identifiedName])
-                ->first();
-        }
-
-        // Token matching sengaja tidak digunakan sebagai pencocokan final karena kata umum
-        // dapat menghubungkan hasil AI ke makanan yang keliru.
+        $matchedFood = $this->findMatchingFood($identifiedName);
 
         $scan = FoodScan::create([
             'user_id' => Auth::id(),
@@ -143,12 +140,7 @@ class ScannerController extends Controller
 
         // Jika belum terhubung ke makanan di database, cari padanan terbaik
         if (! $selectedFood) {
-            $matched = Food::whereRaw('LOWER(name) = ?', [strtolower($scan->identified_food_name)])->first();
-            if (! $matched) {
-                $matched = Food::where('name', 'LIKE', '%'.$scan->identified_food_name.'%')
-                    ->orWhereRaw("? LIKE CONCAT('%', name, '%')", [$scan->identified_food_name])
-                    ->first();
-            }
+            $matched = $this->findMatchingFood($scan->identified_food_name);
             if ($matched) {
                 $selectedFood = $matched;
                 $scan->update(['food_id' => $matched->id]);
@@ -261,6 +253,48 @@ class ScannerController extends Controller
         }
 
         return redirect()->route('diary.index')->with('success', 'Makanan berhasil dicatat ke dalam Food Diary hari ini!');
+    }
+
+    private function findMatchingFood(string $identifiedName): ?Food
+    {
+        $normalizedIdentifiedName = $this->normalizeFoodName($identifiedName);
+        $foods = Food::query()->get();
+
+        $exactMatch = $foods->first(
+            fn (Food $food): bool => $this->normalizeFoodName($food->name) === $normalizedIdentifiedName
+        );
+
+        if ($exactMatch) {
+            return $exactMatch;
+        }
+
+        return $foods
+            ->map(function (Food $food) use ($normalizedIdentifiedName): array {
+                $normalizedFoodName = $this->normalizeFoodName($food->name);
+                $foodTokens = $this->foodNameTokens($normalizedFoodName);
+                $matchedTokens = array_intersect($foodTokens, $this->foodNameTokens($normalizedIdentifiedName));
+                $containsFullName = str_contains($normalizedIdentifiedName, $normalizedFoodName);
+
+                $score = count($matchedTokens) * 10;
+                $score += $containsFullName && count($foodTokens) >= 2 ? 50 : 0;
+                $score += count($matchedTokens) === count($foodTokens) && count($foodTokens) >= 2 ? 200 + (count($foodTokens) * 30) : 0;
+
+                return ['food' => $food, 'score' => $score, 'token_count' => count($foodTokens)];
+            })
+            ->filter(fn (array $candidate): bool => $candidate['token_count'] >= 2 && $candidate['score'] >= 35)
+            ->sortByDesc(fn (array $candidate): array => [$candidate['score'], $candidate['token_count']])
+            ->value('food');
+    }
+
+    private function normalizeFoodName(string $name): string
+    {
+        return trim(Str::lower(preg_replace('/[^\pL\pN]+/u', ' ', $name) ?? $name));
+    }
+
+    /** @return list<string> */
+    private function foodNameTokens(string $name): array
+    {
+        return array_values(array_unique(array_filter(explode(' ', $name), fn (string $token): bool => mb_strlen($token) > 1)));
     }
 
     /**
