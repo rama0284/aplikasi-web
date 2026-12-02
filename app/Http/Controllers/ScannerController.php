@@ -82,7 +82,6 @@ class ScannerController extends Controller
         if ($useS3) {
             $imageContents = file_get_contents($localPath);
             $stored = is_string($imageContents) && $disk->put($storedPath, $imageContents, [
-                'visibility' => 'private',
                 'ContentType' => $file->getMimeType(),
             ]);
 
