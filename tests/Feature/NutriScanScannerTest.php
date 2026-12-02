@@ -93,6 +93,41 @@ class NutriScanScannerTest extends TestCase
         $response->assertRedirect("/scan/{$scan->id}");
     }
 
+    public function test_scanner_matches_food_when_database_name_is_contained_in_ai_name(): void
+    {
+        Storage::fake('ai_scans');
+        $user = User::factory()->create();
+        $food = Food::create([
+            'name' => 'Matcha Latte',
+            'category' => 'Minuman',
+            'calories_per_100g' => 60.0,
+            'protein_per_100g' => 2.0,
+            'carbohydrates_per_100g' => 10.0,
+            'fat_per_100g' => 1.5,
+        ]);
+
+        $mockAi = $this->mock(AIServiceInterface::class);
+        $mockAi->shouldReceive('identifyFood')->once()->andReturn([
+            'success' => true,
+            'is_demo' => false,
+            'food_name' => 'Es Matcha Latte',
+            'possible_ingredients' => ['Matcha', 'Susu'],
+            'estimated_portion_grams' => 250.0,
+            'confidence' => 0.9,
+            'notes' => null,
+            'raw_response' => [],
+            'error_message' => null,
+        ]);
+
+        $response = $this->actingAs($user)->post('/scanner', [
+            'image' => UploadedFile::fake()->create('matcha.jpg', 500, 'image/jpeg'),
+        ]);
+
+        $scan = FoodScan::where('user_id', $user->id)->firstOrFail();
+        $response->assertRedirect("/scan/{$scan->id}");
+        $this->assertSame($food->id, $scan->food_id);
+    }
+
     public function test_ai_uses_google_gemini_for_food_analysis(): void
     {
         config()->set('services.nutriscan_ai.provider', 'gemini');

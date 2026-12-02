@@ -39,7 +39,7 @@ function matchToDb(string $name): ?Food
     $matched = Food::whereRaw('LOWER(name) = ?', [strtolower($name)])->first();
     if (! $matched) {
         $matched = Food::where('name', 'LIKE', '%'.$name.'%')
-            ->orWhereRaw('? LIKE CONCAT("%", name, "%")', [$name])
+            ->orWhereRaw("? LIKE CONCAT('%', name, '%')", [$name])
             ->first();
     }
     if (! $matched) {

@@ -90,7 +90,7 @@ class ScannerController extends Controller
         // 2. Pencocokan parsial dua arah
         if (! $matchedFood) {
             $matchedFood = Food::where('name', 'LIKE', '%'.$identifiedName.'%')
-                ->orWhereRaw('? LIKE CONCAT("%", name, "%")', [$identifiedName])
+                ->orWhereRaw("? LIKE CONCAT('%', name, '%')", [$identifiedName])
                 ->first();
         }
 
@@ -146,7 +146,7 @@ class ScannerController extends Controller
             $matched = Food::whereRaw('LOWER(name) = ?', [strtolower($scan->identified_food_name)])->first();
             if (! $matched) {
                 $matched = Food::where('name', 'LIKE', '%'.$scan->identified_food_name.'%')
-                    ->orWhereRaw('? LIKE CONCAT("%", name, "%")', [$scan->identified_food_name])
+                    ->orWhereRaw("? LIKE CONCAT('%', name, '%')", [$scan->identified_food_name])
                     ->first();
             }
             if ($matched) {
