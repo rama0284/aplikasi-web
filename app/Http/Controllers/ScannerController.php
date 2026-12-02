@@ -90,7 +90,7 @@ class ScannerController extends Controller
 
             if (! $stored && is_string($imageContents)) {
                 $storedPath = 'database';
-                $imageData = $imageContents;
+                $imageData = base64_encode($imageContents);
                 $imageMimeType = $file->getMimeType();
             }
 
@@ -129,7 +129,10 @@ class ScannerController extends Controller
             ->firstOrFail();
 
         if ($scan->image_data !== null) {
-            return response($scan->image_data)
+            $imageData = base64_decode($scan->image_data, true);
+            abort_unless(is_string($imageData), 404);
+
+            return response($imageData)
                 ->header('Content-Type', $scan->image_mime_type ?: 'application/octet-stream')
                 ->header('Cache-Control', 'private, max-age=300');
         }

@@ -462,7 +462,7 @@ class NutriScanScannerTest extends TestCase
         $scan = FoodScan::create([
             'user_id' => $user->id,
             'image_path' => 'database',
-            'image_data' => 'database-image-content',
+            'image_data' => base64_encode('database-image-content'),
             'image_mime_type' => 'image/webp',
             'identified_food_name' => 'Sate Ayam',
             'status' => 'completed',
