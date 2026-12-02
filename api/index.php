@@ -5,7 +5,7 @@ use Illuminate\Http\Request;
 
 define('LARAVEL_START', microtime(true));
 
-$paths = ['/tmp/storage', '/tmp/storage/framework/views', '/tmp/storage/framework/cache/data', '/tmp/storage/framework/sessions', '/tmp/storage/logs', '/tmp/bootstrap/cache'];
+$paths = ['/tmp/storage', '/tmp/storage/framework/views', '/tmp/storage/framework/cache/data', '/tmp/storage/framework/sessions', '/tmp/storage/logs'];
 foreach ($paths as $path) {
     if (! is_dir($path)) {
         mkdir($path, 0777, true);

@@ -46,13 +46,13 @@ class ScannerController extends Controller
                 'file',
                 'image',
                 'mimes:jpeg,png,webp',
-                'max:15360', // Maksimal 15 MB
+                'max:4096',
             ],
         ], [
             'image.required' => 'Silakan pilih foto makanan yang ingin dianalisis.',
             'image.image' => 'File yang diunggah harus berupa gambar.',
             'image.mimes' => 'Format gambar yang didukung hanya JPEG, PNG, dan WEBP.',
-            'image.max' => 'Ukuran gambar tidak boleh melebihi 15 MB. Kompres foto terlebih dahulu jika terlalu besar.',
+            'image.max' => 'Ukuran gambar tidak boleh melebihi 4 MB. Kompres foto terlebih dahulu jika terlalu besar.',
         ]);
 
         $file = $request->file('image');
