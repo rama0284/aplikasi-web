@@ -456,6 +456,25 @@ class NutriScanScannerTest extends TestCase
         $this->assertSame('image-content', $response->getContent());
     }
 
+    public function test_user_can_access_scan_image_stored_in_database(): void
+    {
+        $user = User::factory()->create();
+        $scan = FoodScan::create([
+            'user_id' => $user->id,
+            'image_path' => 'database',
+            'image_data' => 'database-image-content',
+            'image_mime_type' => 'image/webp',
+            'identified_food_name' => 'Sate Ayam',
+            'status' => 'completed',
+        ]);
+
+        $response = $this->actingAs($user)->get("/scan/{$scan->id}/image");
+
+        $response->assertOk();
+        $response->assertHeader('Content-Type', 'image/webp');
+        $this->assertSame('database-image-content', $response->getContent());
+    }
+
     public function test_nutrition_calculation_formula(): void
     {
         $food = new Food([

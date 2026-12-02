@@ -14,6 +14,8 @@ class FoodScan extends Model
     protected $fillable = [
         'user_id',
         'image_path',
+        'image_data',
+        'image_mime_type',
         'identified_food_name',
         'food_id',
         'estimated_portion_grams',

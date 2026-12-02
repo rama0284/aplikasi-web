@@ -79,13 +79,22 @@ class ScannerController extends Controller
             return back()->with('error', $aiResult['error_message'] ?? 'AI tidak dapat mengidentifikasi makanan pada foto.');
         }
 
+        $imageData = null;
+        $imageMimeType = null;
+
         if ($useS3) {
             $imageContents = file_get_contents($localPath);
             $stored = is_string($imageContents) && $disk->put($storedPath, $imageContents, [
                 'ContentType' => $file->getMimeType(),
             ]);
 
-            if (! $stored) {
+            if (! $stored && is_string($imageContents)) {
+                $storedPath = 'database';
+                $imageData = $imageContents;
+                $imageMimeType = $file->getMimeType();
+            }
+
+            if (! $stored && $imageData === null) {
                 return back()->with('error', 'Foto berhasil dianalisis, tetapi gagal disimpan. Silakan coba lagi.');
             }
         }
@@ -96,6 +105,8 @@ class ScannerController extends Controller
         $scan = FoodScan::create([
             'user_id' => Auth::id(),
             'image_path' => $storedPath,
+            'image_data' => $imageData,
+            'image_mime_type' => $imageMimeType,
             'identified_food_name' => $identifiedName,
             'food_id' => $matchedFood?->id,
             'estimated_portion_grams' => $aiResult['estimated_portion_grams'],
@@ -117,10 +128,17 @@ class ScannerController extends Controller
             ->where('user_id', Auth::id())
             ->firstOrFail();
 
-        abort_unless(Storage::disk('ai_scans')->exists($scan->image_path), 404);
+        if ($scan->image_data !== null) {
+            return response($scan->image_data)
+                ->header('Content-Type', $scan->image_mime_type ?: 'application/octet-stream')
+                ->header('Cache-Control', 'private, max-age=300');
+        }
 
-        return response(Storage::disk('ai_scans')->get($scan->image_path))
-            ->header('Content-Type', Storage::disk('ai_scans')->mimeType($scan->image_path))
+        $disk = Storage::disk('ai_scans');
+        abort_unless($disk->exists($scan->image_path), 404);
+
+        return response($disk->get($scan->image_path))
+            ->header('Content-Type', $disk->mimeType($scan->image_path) ?: 'application/octet-stream')
             ->header('Cache-Control', 'private, max-age=300');
     }
 
