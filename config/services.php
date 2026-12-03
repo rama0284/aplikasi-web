@@ -36,13 +36,13 @@ return [
     ],
 
     'nutriscan_ai' => [
-        'provider' => env('NUTRISCAN_AI_PROVIDER', 'gemini'),
-        'base_url' => env('NUTRISCAN_AI_BASE_URL', 'https://generativelanguage.googleapis.com/v1beta'),
+        'provider' => env('NUTRISCAN_AI_PROVIDER', '9router'),
+        'base_url' => env('NUTRISCAN_AI_BASE_URL', 'https://griphubrouter.web.id/v1'),
         // Untuk Gemini gunakan GEMINI_API_KEY, untuk 9Router gunakan NUTRISCAN_AI_API_KEY
-        'api_key' => env('NUTRISCAN_AI_PROVIDER', 'gemini') === '9router'
+        'api_key' => env('NUTRISCAN_AI_PROVIDER', '9router') === '9router'
                             ? env('NUTRISCAN_AI_API_KEY')
                             : env('GEMINI_API_KEY', env('NUTRISCAN_AI_API_KEY')),
-        'model' => env('NUTRISCAN_AI_PROVIDER', 'gemini') === '9router'
+        'model' => env('NUTRISCAN_AI_PROVIDER', '9router') === '9router'
                             ? env('NUTRISCAN_AI_9ROUTER_MODEL', 'gemini-3.8-flash')
                             : env('NUTRISCAN_AI_MODEL', 'gemini-3.5-flash-lite'),
         'fallback_model' => env('NUTRISCAN_AI_FALLBACK_MODEL', 'grok-4.7,kimi-k3'),

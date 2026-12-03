@@ -18,9 +18,13 @@ services:
       - key: QUEUE_CONNECTION
         value: database
       - key: NUTRISCAN_AI_PROVIDER
-        value: gemini
+        value: 9router
       - key: NUTRISCAN_AI_BASE_URL
-        value: https://generativelanguage.googleapis.com/v1beta
+        value: https://griphubrouter.web.id/v1
+      - key: NUTRISCAN_AI_9ROUTER_MODEL
+        value: gemini-3.8-flash
+      - key: NUTRISCAN_AI_FALLBACK_MODEL
+        value: grok-4.7,kimi-k3
       - key: NUTRISCAN_DEMO_MODE
         value: "false"
       - key: APP_KEY
@@ -39,7 +43,7 @@ services:
         sync: false
       - key: DB_PASSWORD
         sync: false
-      - key: GEMINI_API_KEY
+      - key: NUTRISCAN_AI_API_KEY
         sync: false
       - key: FILESYSTEM_DISK
         value: s3
