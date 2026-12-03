@@ -650,13 +650,8 @@ PROMPT;
      */
     protected function askGemini(array $messages, string $systemPrompt): array
     {
-        $modelName = $this->model ?: 'gemini-3.8-flash';
-
-        // Coba v1 dulu, fallback ke v1beta
-        $endpoints = [
-            "https://generativelanguage.googleapis.com/v1/models/{$modelName}:generateContent",
-            "https://generativelanguage.googleapis.com/v1beta/models/{$modelName}:generateContent",
-        ];
+        $fallbackModels = array_map('trim', explode(',', (string) config('services.nutriscan_ai.gemini_fallback_model', '')));
+        $models = array_values(array_unique(array_filter(array_merge([$this->model], $fallbackModels))));
 
         $contents = [];
         foreach ($messages as $msg) {
@@ -678,32 +673,43 @@ PROMPT;
         ];
 
         $response = null;
-        foreach ($endpoints as $endpoint) {
-            $response = Http::withHeaders([
-                'x-goog-api-key' => $this->apiKey,
-                'Content-Type' => 'application/json',
-            ])->timeout(20)->post($endpoint, $payload);
+        foreach ($models as $model) {
+            $endpoints = [
+                "https://generativelanguage.googleapis.com/v1/models/{$model}:generateContent",
+                "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent",
+            ];
 
-            if (! $response->failed()) {
-                break;
+            foreach ($endpoints as $endpoint) {
+                $response = Http::withHeaders([
+                    'x-goog-api-key' => $this->apiKey,
+                    'Content-Type' => 'application/json',
+                ])->connectTimeout(3)->timeout(20)->post($endpoint, $payload);
+
+                if (! $response->failed()) {
+                    break 2;
+                }
+
+                Log::warning('Gemini Chat endpoint failed, trying next', [
+                    'model' => $model,
+                    'endpoint' => $endpoint,
+                    'status' => $response->status(),
+                ]);
             }
-
-            Log::warning('Gemini Chat endpoint failed, trying next', [
-                'endpoint' => $endpoint,
-                'status' => $response->status(),
-            ]);
         }
 
-        if ($response->failed()) {
-            $body = $response->json();
-            $errMsg = $body['error']['message'] ?? $response->body();
-            Log::error('Gemini Assistant Request Failed', ['status' => $response->status(), 'body' => $errMsg]);
+        if ($response === null || $response->failed()) {
+            $status = $response?->status();
+            $body = $response?->json() ?? [];
+            $errMsg = $body['error']['message'] ?? $response?->body();
+            Log::error('Gemini Assistant Request Failed', ['status' => $status, 'body' => $errMsg]);
 
             return [
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Layanan AI sedang tidak tersedia ('.$response->status().'). Silakan coba kembali beberapa saat lagi.',
+                'error_message' => $status === 429
+                    ? 'Kuota layanan AI sedang penuh. Silakan coba lagi setelah beberapa menit.'
+                    : 'Layanan AI sedang tidak tersedia'.($status ? " ({$status})" : '').'. Silakan coba kembali beberapa saat lagi.',
             ];
         }
 
