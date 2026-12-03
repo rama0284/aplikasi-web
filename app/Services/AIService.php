@@ -730,7 +730,10 @@ PROMPT;
     protected function askOpenAI(array $messages, string $systemPrompt): array
     {
         $formattedMessages = [
-            ['role' => 'system', 'content' => $systemPrompt],
+            [
+                'role' => 'user',
+                'content' => "Ikuti instruksi aplikasi berikut untuk seluruh percakapan ini:\n\n{$systemPrompt}",
+            ],
         ];
 
         foreach ($messages as $msg) {
@@ -767,7 +770,11 @@ PROMPT;
 
             $lastStatus = $response->status();
             if ($response->failed()) {
-                Log::warning('AI Assistant model failed', ['model' => $model, 'status' => $lastStatus]);
+                Log::warning('AI Assistant model failed', [
+                    'model' => $model,
+                    'status' => $lastStatus,
+                    'error' => $response->json('error.message') ?? $response->json('message'),
+                ]);
 
                 continue;
             }

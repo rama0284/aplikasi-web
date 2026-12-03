@@ -44,6 +44,7 @@ class AssistantChatTest extends TestCase
             ]);
         Http::assertSentCount(2);
         Http::assertSent(fn (Request $request): bool => $request['model'] === 'fallback-model'
+            && $request['messages'][0]['role'] === 'user'
             && str_contains($request['messages'][0]['content'], '"food_scanner"')
             && str_contains($request['messages'][0]['content'], '"calories_kcal": 2000'));
     }
