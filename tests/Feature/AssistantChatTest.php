@@ -43,10 +43,40 @@ class AssistantChatTest extends TestCase
                 'error_message' => null,
             ]);
         Http::assertSentCount(2);
-        Http::assertSent(fn (Request $request): bool => $request['model'] === 'fallback-model');
+        Http::assertSent(fn (Request $request): bool => $request['model'] === 'fallback-model'
+            && str_contains($request['messages'][0]['content'], '"food_scanner"')
+            && str_contains($request['messages'][0]['content'], '"calories_kcal": 2000'));
     }
 
-    public function test_chat_returns_local_nutrition_guidance_when_all_models_are_unavailable(): void
+    public function test_chat_returns_ai_service_error_when_gemini_is_unavailable(): void
+    {
+        config()->set('services.nutriscan_ai.provider', 'gemini');
+        config()->set('services.nutriscan_ai.api_key', 'test-key');
+        config()->set('services.nutriscan_ai.model', 'gemini-test');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://generativelanguage.googleapis.com/v1/models/gemini-test:generateContent' => Http::response([], 503),
+            'https://generativelanguage.googleapis.com/v1beta/models/gemini-test:generateContent' => Http::response([], 503),
+        ]);
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->postJson('/assistant/chat', [
+            'messages' => [
+                ['role' => 'user', 'content' => 'Bagaimana cara menghitung kalori makanan?'],
+            ],
+        ]);
+
+        $response->assertOk()
+            ->assertJson([
+                'success' => false,
+                'is_demo' => false,
+                'reply' => '',
+                'error_message' => 'Layanan AI sedang tidak tersedia (503). Silakan coba kembali beberapa saat lagi.',
+            ]);
+        Http::assertSentCount(2);
+    }
+
+    public function test_chat_returns_ai_service_error_when_all_models_are_unavailable(): void
     {
         config()->set('services.nutriscan_ai.provider', '9router');
         config()->set('services.nutriscan_ai.base_url', 'https://ai.test/v1');
@@ -68,9 +98,11 @@ class AssistantChatTest extends TestCase
         ]);
 
         $response->assertOk()
-            ->assertJsonPath('success', true)
-            ->assertJsonPath('is_demo', true)
-            ->assertJsonPath('error_message', null)
-            ->assertJsonFragment(['reply' => "Saat layanan AI sedang sibuk, berikut panduan praktis untuk mencukupi protein dari lauk lokal.\n\nTarget 70 g protein dapat dibagi menjadi 20–25 g setiap makan utama:\n- Sarapan: 2 telur + 1 gelas susu, sekitar 20 g protein.\n- Siang: 100 g ayam atau ikan + nasi dan sayur, sekitar 25–30 g.\n- Malam: 100 g tempe + 100 g tahu, sekitar 25–30 g.\n\nAlternatif murah: telur, tempe, tahu, ikan kembung, tongkol, ayam, susu, dan kacang-kacangan. Angka dapat berbeda menurut ukuran, resep, dan cara memasak."]);
+            ->assertJson([
+                'success' => false,
+                'is_demo' => false,
+                'reply' => '',
+                'error_message' => 'Layanan AI sedang tidak tersedia (503). Silakan coba kembali beberapa saat lagi.',
+            ]);
     }
 }

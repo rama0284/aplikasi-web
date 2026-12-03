@@ -262,6 +262,7 @@
         input.value = '';
         appendMessage('user', text);
         conversationHistory.push({ role: 'user', content: text });
+        conversationHistory = conversationHistory.slice(-20);
         if (window.playNutriSound) window.playNutriSound('pop');
 
         appendTypingIndicator();
@@ -280,6 +281,12 @@
             const data = await res.json();
             removeTypingIndicator();
             document.getElementById('sendBtn').disabled = false;
+
+            if (!res.ok) {
+                const validationError = data.errors ? Object.values(data.errors).flat()[0] : null;
+                appendMessage('assistant', validationError || data.message || 'Permintaan tidak dapat diproses. Silakan coba kembali.');
+                return;
+            }
 
             if (data.success && data.reply) {
                 appendMessage('assistant', data.reply);

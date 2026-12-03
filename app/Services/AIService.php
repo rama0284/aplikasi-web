@@ -599,14 +599,10 @@ PROMPT;
      */
     public function askNutritionAssistant(array $messages, ?array $userContext = null): array
     {
-        $contextInfo = '';
-        if ($userContext) {
-            $contextInfo = "\nInformasi profil pengguna:\n".
-                '- Nama: '.($userContext['name'] ?? 'Pengguna')."\n".
-                '- Target Kalori Harian: '.($userContext['calorie_goal'] ?? '2000')." kkal\n".
-                '- Target Protein: '.($userContext['protein_goal'] ?? '60')." g\n".
-                '- Preferensi Diet: '.($userContext['dietary_preferences'] ?? 'Tidak ada batasan khusus')."\n";
-        }
+        $contextInfo = $userContext
+            ? "\nKonteks aplikasi NutriScan untuk pengguna yang sedang login (JSON):\n".
+                json_encode($userContext, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)."\n"
+            : '';
 
         $systemPrompt = <<<PROMPT
 Kamu adalah "NutriScan AI Assistant", asisten ahli gizi & nutrisi ramah berbahasa Indonesia untuk mahasiswa dan masyarakat umum.
@@ -615,50 +611,36 @@ Pedoman penting:
 2. Jawab SELALU dalam Bahasa Indonesia yang santun, informatif, dan terstruktur rapi.
 3. JANGAN PERNAH membuat diagnosis medis atau klaim pengobatan penyakit. Jika pengguna bertanya tentang keluhan medis berat, arahkan untuk berkonsultasi dengan dokter atau ahli gizi klinis.
 4. Jangan mengarang data nutrisi sebagai fakta mutlak; sebutkan bahwa nilai nutrisi adalah estimasi rata-rata yang bergantung pada resep dan porsi.
+5. Gunakan konteks NutriScan untuk menjawab pertanyaan tentang target, konsumsi hari ini, riwayat tujuh hari, dan hasil pemindaian pengguna. Jika data tidak tersedia, katakan bahwa data belum tersedia dan jangan mengarang.
+6. Pahami fitur web: Dashboard merangkum konsumsi, Database Makanan mencari referensi gizi, AI Food Scanner mengenali makanan dari foto, Food Diary mencatat konsumsi, Riwayat menampilkan tren, Program Diet membandingkan konsumsi dengan target, dan Profil mengatur target nutrisi.
+7. Jika pengguna menanyakan cara menggunakan aplikasi, arahkan ke URL fitur yang tepat dari konteks. Jangan mengarang URL dan jangan mengklaim telah mengubah atau menyimpan data.
+8. Data hasil scanner dan nilai gizi merupakan estimasi. Preferensi diet berasal dari input pengguna, bukan diagnosis medis.
 {$contextInfo}
 PROMPT;
 
         if (! $this->isConfigured()) {
-            if ($this->demoMode) {
-                return [
-                    'success' => true,
-                    'is_demo' => true,
-                    'reply' => "[MODE DEMO AKTIF]\nTerima kasih telah bertanya! Berdasarkan prinsip gizi seimbang, pola makan sehat memerlukan kombinasi karbohidrat terkontrol, protein cukup (ayam, tempe, telur), sayuran berserat tinggi, dan cairan yang cukup. (Catatan: Sambungkan GEMINI_API_KEY di file .env untuk mengaktifkan AI Google Gemini interaktif penuh).",
-                    'error_message' => null,
-                ];
-            }
-
             return [
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Layanan chatbot AI belum dikonfigurasi dengan GEMINI_API_KEY.',
+                'error_message' => 'Layanan chatbot AI belum dikonfigurasi. Hubungi pengelola aplikasi.',
             ];
         }
 
         try {
-            if ($this->isGemini()) {
-                return $this->askGemini($messages, $systemPrompt);
-            } else {
-                return $this->askOpenAI($messages, $systemPrompt);
-            }
+            $response = $this->isGemini()
+                ? $this->askGemini($messages, $systemPrompt)
+                : $this->askOpenAI($messages, $systemPrompt);
+
+            return $response;
         } catch (Throwable $e) {
             Log::error('AI Assistant Exception', ['error' => $e->getMessage()]);
-
-            if ($this->demoMode) {
-                return [
-                    'success' => true,
-                    'is_demo' => true,
-                    'reply' => "[MODE DEMO]\nTips gizi: Usahakan isi piringmu dengan model 'Isi Piringku' (1/2 sayur & buah, 1/4 karbohidrat, 1/4 lauk pauk berprotein).",
-                    'error_message' => null,
-                ];
-            }
 
             return [
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Terjadi kesalahan sistem asisten AI: '.$e->getMessage(),
+                'error_message' => 'Layanan AI sedang tidak dapat dihubungi. Silakan coba kembali beberapa saat lagi.',
             ];
         }
     }
@@ -706,18 +688,6 @@ PROMPT;
                 break;
             }
 
-            // Jika 503 overloaded, langsung kembalikan error tanpa retry
-            if ($response->status() === 503) {
-                Log::warning('Gemini 503 overloaded on chat', ['endpoint' => $endpoint]);
-
-                return [
-                    'success' => false,
-                    'is_demo' => false,
-                    'reply' => '',
-                    'error_message' => 'Server Gemini sedang sangat sibuk. Silakan coba beberapa detik lagi.',
-                ];
-            }
-
             Log::warning('Gemini Chat endpoint failed, trying next', [
                 'endpoint' => $endpoint,
                 'status' => $response->status(),
@@ -733,7 +703,7 @@ PROMPT;
                 'success' => false,
                 'is_demo' => false,
                 'reply' => '',
-                'error_message' => 'Gagal menghubungi Google Gemini API ('.$response->status().'): '.$errMsg,
+                'error_message' => 'Layanan AI sedang tidak tersedia ('.$response->status().'). Silakan coba kembali beberapa saat lagi.',
             ];
         }
 
@@ -810,29 +780,13 @@ PROMPT;
         }
 
         return [
-            'success' => true,
-            'is_demo' => true,
-            'reply' => $this->localNutritionReply($messages),
-            'error_message' => null,
+            'success' => false,
+            'is_demo' => false,
+            'reply' => '',
+            'error_message' => $lastStatus
+                ? "Layanan AI sedang tidak tersedia ({$lastStatus}). Silakan coba kembali beberapa saat lagi."
+                : 'Layanan AI sedang tidak dapat dihubungi. Silakan coba kembali beberapa saat lagi.',
         ];
-    }
-
-    protected function localNutritionReply(array $messages): string
-    {
-        $lastUserMessage = collect($messages)->last(
-            fn (array $message): bool => ($message['role'] ?? null) === 'user'
-        );
-        $question = Str::lower((string) ($lastUserMessage['content'] ?? ''));
-
-        if (str_contains($question, 'protein')) {
-            return "Saat layanan AI sedang sibuk, berikut panduan praktis untuk mencukupi protein dari lauk lokal.\n\nTarget 70 g protein dapat dibagi menjadi 20–25 g setiap makan utama:\n- Sarapan: 2 telur + 1 gelas susu, sekitar 20 g protein.\n- Siang: 100 g ayam atau ikan + nasi dan sayur, sekitar 25–30 g.\n- Malam: 100 g tempe + 100 g tahu, sekitar 25–30 g.\n\nAlternatif murah: telur, tempe, tahu, ikan kembung, tongkol, ayam, susu, dan kacang-kacangan. Angka dapat berbeda menurut ukuran, resep, dan cara memasak.";
-        }
-
-        if (str_contains($question, 'kalori')) {
-            return 'Saat layanan AI sedang sibuk, gunakan cara sederhana ini: tentukan porsi, cek nilai gizi per 100 gram, lalu hitung nilai per 100 gram × berat porsi ÷ 100. Untuk makanan campuran, jumlahkan perkiraan setiap bahan dan minyak yang digunakan. Hasilnya tetap berupa estimasi karena resep dan porsi dapat berbeda.';
-        }
-
-        return 'Layanan AI sedang sibuk, tetapi Anda tetap dapat memakai prinsip Isi Piringku: setengah piring sayur dan buah, seperempat sumber karbohidrat, dan seperempat lauk berprotein. Pilih makanan yang bervariasi, batasi gula, garam, serta gorengan, dan sesuaikan porsinya dengan target harian Anda. Untuk kondisi medis khusus, konsultasikan dengan dokter atau ahli gizi.';
     }
 
     /**
