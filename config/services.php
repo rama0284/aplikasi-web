@@ -43,9 +43,9 @@ return [
                             ? env('NUTRISCAN_AI_API_KEY')
                             : env('GEMINI_API_KEY', env('NUTRISCAN_AI_API_KEY')),
         'model' => env('NUTRISCAN_AI_PROVIDER', '9router') === '9router'
-                            ? env('NUTRISCAN_AI_9ROUTER_MODEL', 'gemini-3.8-flash')
+                            ? env('NUTRISCAN_AI_9ROUTER_MODEL', 'grok-4.7')
                             : env('NUTRISCAN_AI_MODEL', 'gemini-3.5-flash-lite'),
-        'fallback_model' => env('NUTRISCAN_AI_FALLBACK_MODEL', 'grok-4.7,kimi-k3'),
+        'fallback_model' => env('NUTRISCAN_AI_FALLBACK_MODEL', 'kimi-k3'),
         'gemini_fallback_model' => env('NUTRISCAN_AI_GEMINI_FALLBACK_MODEL', 'gemini-2.5-flash-lite,gemini-2.5-flash'),
         'demo_mode' => env('NUTRISCAN_DEMO_MODE', false),
     ],

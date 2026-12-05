@@ -754,7 +754,7 @@ PROMPT;
                 $response = Http::withHeaders([
                     'Authorization' => 'Bearer '.$this->apiKey,
                     'Content-Type' => 'application/json',
-                ])->connectTimeout(3)->timeout(10)->post("{$this->baseUrl}/chat/completions", [
+                ])->connectTimeout(5)->timeout(60)->post("{$this->baseUrl}/chat/completions", [
                     'model' => $model,
                     'messages' => $formattedMessages,
                     'temperature' => 0.7,
